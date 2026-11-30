@@ -256,12 +256,17 @@ since they only differ in fields that do not matter here.
 
 ### Not supported (yet)
 
-- In `call`: HOMER genome names, RNA-seq (`-rna`), `-metagene` with `-gtf`
-  (`makeMetaGeneProfile.pl`), gzip-compressed GTFs (HOMER reads them as
-  plain text and finds nothing; csrnatss stops with an error), and FASTA
-  genomes given as a directory. A FASTA path ending in `r` is refused,
-  because `annotatePeaks.pl` reads a trailing `r` as its request for a
-  masked genome and then fails.
+- In `call`, `-gtf` is supported, and these are not:
+  - RNA-seq (`-rna`).
+  - The metagene profile. `-metagene` is accepted without `-gtf`, where HOMER
+    ignores it too, and refused with `-gtf` (`makeMetaGeneProfile.pl` is not
+    ported).
+  - HOMER genome names such as `tair10`; give a FASTA and a GTF instead.
+  - Gzip-compressed GTFs, which HOMER reads as plain text and finds nothing
+    in; csrnatss stops with an error.
+  - FASTA genomes given as a directory, and FASTA paths ending in `r`, which
+    `annotatePeaks.pl` reads as its request for a masked genome and then
+    fails on.
 - In `findpeaks`: HOMER's FDR and Poisson threshold modes (`-fdr`, `-poisson`,
   or no threshold option), input directories (`-i`), clonal filtering (`-C`)
   and the other peak styles.
