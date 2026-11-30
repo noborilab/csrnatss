@@ -21,11 +21,13 @@
  *
  */
 
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
 #include "compat.h"
 #include "homerutil.h"
+#include "pool.h"
 #include "seqfreq.h"
 #include "util.h"
 
@@ -141,9 +143,14 @@ static void sbuf_reserve(sbuf_t *b, long n) {
   b->cap = cap;
 }
 
+// fork and join, if set, let chromosomes be extracted in parallel: each
+// gets a fresh accumulator from fork, which join adds to data and frees.
+// Without them the sequences reach fn one at a time, in order.
 typedef struct {
   void (*fn)(void *data, const seq_region_t *r, const char *seq);
   void *data;
+  void *(*fork)(void *data);
+  void (*join)(void *data, void *part);
 } sink_t;
 
 static void emit(sink_t *sink, sbuf_t *b2, const seq_region_t *r) {
@@ -155,6 +162,43 @@ static void emit(sink_t *sink, sbuf_t *b2, const seq_region_t *r) {
 static void add_to_freq(void *data, const seq_region_t *r, const char *seq) {
   (void)r;
   nucfreq_add((nucfreq_t *)data, seq);
+}
+
+static void nucfreq_init(nucfreq_t *nf, int length) {
+  memset(nf, 0, sizeof(*nf));
+  nf->length = length;
+  nf->freq = xcalloc(length, sizeof(*nf->freq));
+  nf->difreq = xcalloc(length, sizeof(*nf->difreq));
+  nf->totals = xcalloc(length, sizeof(double));
+  nf->ditotals = xcalloc(length, sizeof(double));
+}
+
+static void nucfreq_free(nucfreq_t *nf) {
+  free(nf->freq);
+  free(nf->difreq);
+  free(nf->totals);
+  free(nf->ditotals);
+}
+
+static void *nucfreq_fork(void *data) {
+  nucfreq_t *part = xmalloc(sizeof(nucfreq_t));
+  nucfreq_init(part, ((nucfreq_t *)data)->length);
+  return part;
+}
+
+// Every entry is a count of whole bases, exact in a double, so the sum does
+// not depend on the order in which chromosomes are joined.
+static void nucfreq_join(void *data, void *p) {
+  nucfreq_t *nf = data, *part = p;
+  for (int i = 0; i < nf->length; i++) {
+    for (int j = 0; j < 4; j++) nf->freq[i][j] += part->freq[i][j];
+    for (int j = 0; j < 16; j++) nf->difreq[i][j] += part->difreq[i][j];
+    nf->totals[i] += part->totals[i];
+    nf->ditotals[i] += part->ditotals[i];
+  }
+  nf->nseq += part->nseq;
+  nucfreq_free(part);
+  free(part);
 }
 
 // HOMER pads a region starting before the chromosome with N but still copies
@@ -380,11 +424,53 @@ static void print_value(FILE *out, double v, int empty) {
   fprintf(out, "\t%.15g", strtod(tmp, NULL));
 }
 
+// Regions on one chromosome held in memory
+static void emit_regions(sink_t *sink, const char *chr, long chrlen,
+    seq_region_t *const *regs, int n, sbuf_t *seq) {
+  for (int k = 0; k < n; k++) {
+    const seq_region_t *r = regs[k];
+    long len = (long)r->end - r->start + 1;
+    if (len < 0) len = 0;
+    sbuf_reserve(seq, len + 1);
+    for (long j = 0; j < len; j++) {
+      long pos = r->start + j;
+      seq->s[j] = pos >= 1 && pos <= chrlen ? chr[pos - 1] : 'N';
+    }
+    seq->s[len] = '\0';
+    seq->len = len;
+    emit(sink, seq, r);
+  }
+}
+
+typedef struct {
+  sink_t *sink;
+  pthread_mutex_t *lock;
+  char *chr;            // owned by the task
+  long len;
+  seq_region_t *const *regs;
+  int n;
+} chr_task_t;
+
+static void chr_task(void *arg) {
+  chr_task_t *t = arg;
+  sink_t part = {t->sink->fn, t->sink->fork(t->sink->data), NULL, NULL};
+  sbuf_t seq = {0};
+  emit_regions(&part, t->chr, t->len, t->regs, t->n, &seq);
+  pthread_mutex_lock(t->lock);
+  t->sink->join(t->sink->data, part.data);
+  pthread_mutex_unlock(t->lock);
+  free(seq.s);
+  free(t->chr);
+  free(t);
+}
+
 // The default extractor: each chromosome is read whole (ignoring line
 // breaks, carriage returns and other white space), and a region takes the
 // bases it covers, with N for positions outside the chromosome. It replaces
 // homerTools extract, which pads a region starting before the chromosome
-// and then copies too many bases, and keeps CR characters as N.
+// and then copies too many bases, and keeps CR characters as N. With
+// threads and a sink that can fork, the main thread reads the file and each
+// chromosome is handed to a thread, at most csr_threads at a time.
 static int extract_clean(const char *fasta, seq_region_t *regions, int n,
     sink_t *sink) {
   FILE *fp = fopen(fasta, "r");
@@ -396,6 +482,9 @@ static int extract_clean(const char *fasta, seq_region_t *regions, int n,
   for (int i = 0; i < n; i++) arr[i] = &regions[i];
   if (n > 1) qsort(arr, n, sizeof(seq_region_t *), cmp_region);
   char *done = xcalloc(n ? n : 1, 1);
+  int parallel = csr_threads > 1 && sink->fork != NULL;
+  pool_t *pool = parallel ? pool_start() : NULL;
+  pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
   sbuf_t chr = {0}, seq = {0};
   char *name = NULL;
   char *line = NULL;
@@ -412,20 +501,18 @@ static int extract_clean(const char *fasta, seq_region_t *regions, int n,
           int mid = (lo + hi) / 2;
           if (strcmp(arr[mid]->chr, name) < 0) lo = mid + 1; else hi = mid;
         }
-        for (int k = lo; k < n && strcmp(arr[k]->chr, name) == 0; k++) {
-          if (done[k]) continue;
-          done[k] = 1;
-          const seq_region_t *r = arr[k];
-          long len = (long)r->end - r->start + 1;
-          if (len < 0) len = 0;
-          sbuf_reserve(&seq, len + 1);
-          for (long j = 0; j < len; j++) {
-            long pos = r->start + j;
-            seq.s[j] = pos >= 1 && pos <= chr.len ? chr.s[pos - 1] : 'N';
+        int k = lo;
+        while (k < n && strcmp(arr[k]->chr, name) == 0) k++;
+        if (k > lo && !done[lo]) {
+          memset(done + lo, 1, k - lo);
+          if (parallel) {
+            chr_task_t *t = xmalloc(sizeof(chr_task_t));
+            *t = (chr_task_t){sink, &lock, chr.s, chr.len, arr + lo, k - lo};
+            memset(&chr, 0, sizeof(chr));
+            pool_submit(pool, chr_task, t);
+          } else {
+            emit_regions(sink, chr.s, chr.len, arr + lo, k - lo, &seq);
           }
-          seq.s[len] = '\0';
-          seq.len = len;
-          emit(sink, &seq, r);
         }
         free(name);
         name = NULL;
@@ -446,6 +533,8 @@ static int extract_clean(const char *fasta, seq_region_t *regions, int n,
       if ((unsigned char)line[j] > 32) chr.s[chr.len++] = line[j];
     }
   }
+  if (pool != NULL) pool_finish(pool);
+  pthread_mutex_destroy(&lock);
   free(line);
   fclose(fp);
   free(chr.s);
@@ -458,13 +547,8 @@ static int extract_clean(const char *fasta, seq_region_t *regions, int n,
 int seqfreq_histogram(FILE *out, const char *fasta, seq_region_t *regions,
     int n, int offset, int maxlen, const char *cmd) {
   nucfreq_t nf;
-  memset(&nf, 0, sizeof(nf));
-  nf.length = maxlen;
-  nf.freq = xcalloc(maxlen, sizeof(*nf.freq));
-  nf.difreq = xcalloc(maxlen, sizeof(*nf.difreq));
-  nf.totals = xcalloc(maxlen, sizeof(double));
-  nf.ditotals = xcalloc(maxlen, sizeof(double));
-  sink_t sink = {add_to_freq, &nf};
+  nucfreq_init(&nf, maxlen);
+  sink_t sink = {add_to_freq, &nf, nucfreq_fork, nucfreq_join};
   int rc = fixed(FIX_SEQUENCE) ? extract_clean(fasta, regions, n, &sink)
                                 : extract_all(fasta, regions, n, &sink);
 
@@ -503,16 +587,13 @@ int seqfreq_histogram(FILE *out, const char *fasta, seq_region_t *regions,
     }
     fprintf(out, "\n");
   }
-  free(nf.freq);
-  free(nf.difreq);
-  free(nf.totals);
-  free(nf.ditotals);
+  nucfreq_free(&nf);
   return rc;
 }
 
 int seqfreq_extract(const char *fasta, seq_region_t *regions, int n,
     void (*fn)(void *data, const seq_region_t *r, const char *seq), void *data) {
-  sink_t sink = {fn, data};
+  sink_t sink = {fn, data, NULL, NULL};
   if (fixed(FIX_SEQUENCE)) return extract_clean(fasta, regions, n, &sink);
   return extract_all(fasta, regions, n, &sink);
 }
