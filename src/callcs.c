@@ -33,6 +33,7 @@
 #include "perlish.h"
 #include "pool.h"
 #include "seqfreq.h"
+#include "shape.h"
 #include "tagdir.h"
 #include "tsspeaks.h"
 #include "util.h"
@@ -50,8 +51,8 @@ typedef struct {
   const char *size, *ntag, *L, *mindist;
   const char *pseudo, *deflog2, *antisense, *sense, *rnaregion;
   const char *dist, *stable, *bi, *maxinput, *maxrna, *mindistdiff;
-  const char *rnastrand;
-  int fisher, include_single, metagene, homer_compat, nofilter;
+  const char *rnastrand, *shape_min, *shape_pcts, *srna_sizes;
+  int fisher, include_single, metagene, homer_compat, nofilter, shape, noshape;
 } call_opts_t;
 
 static void usage_call(FILE *fp) {
@@ -94,6 +95,11 @@ static void usage_call(FILE *fp) {
     "  -minDistDiff <#>        warn below this CDF difference (default 0.15)\n"
     "  -cpu <#>                threads, one chromosome each (default 1); the\n"
     "                          output does not depend on it\n"
+    "  -noShape, -shape        skip <prefix>.shape.txt (written by default), or\n"
+    "                          write it with -homerCompat (not written there)\n"
+    "  -shapeMinScore <#>      shape.txt: entropy ignores lower counts (0.5)\n"
+    "  -shapePercentiles <q,...> shape.txt percentiles (1e-99,0.1,0.2,0.5,0.8,0.9,1)\n"
+    "  -srnaSizes <list>       shape.txt: small-RNA read lengths (21-24)\n"
     "  -metagene               accepted without -gtf, with no effect as in HOMER\n"
     "\n"
     "Not supported yet: -metagene with -gtf, HOMER genome names and FASTA\n"
@@ -124,6 +130,9 @@ typedef struct {
   tss_peak_t **arr;
   int *idx;
   chrtags_t *ct;      // one per thread
+  // Called with each chromosome's peaks (indices) and tags once counted
+  void (*hook)(void *ctx, const int *peaks, int m, const chrtags_t *ct);
+  void *hook_ctx;
 } quant_job_t;
 
 static void quantify_chr(void *arg, int c, int worker) {
@@ -165,11 +174,13 @@ static void quantify_chr(void *arg, int c, int worker) {
     tss_count_tags_strand(arr, m, ct, q->mode);
     for (int k = 0; k < m; k++) q->out[w][arr[k]->pid] = arr[k]->cnt;
   }
+  if (q->hook) q->hook(q->hook_ctx, q->order + lo, hi - lo, ct);
 }
 
-static void quantify(const tagdir_t *dir, const tss_result_t *res,
+static void quantify_hook(const tagdir_t *dir, const tss_result_t *res,
     const tagdir_t *cs, window_t *const *win, int nwin, int mode,
-    double **out) {
+    double **out, void (*hook)(void *, const int *, int, const chrtags_t *),
+    void *hook_ctx) {
   int n = res->npeaks;
   int *order = xmalloc(sizeof(int) * (n ? n : 1));
   int *first = xcalloc(cs->nchr + 1, sizeof(int));
@@ -188,7 +199,7 @@ static void quantify(const tagdir_t *dir, const tss_result_t *res,
     xcalloc(n ? n : 1, sizeof(tss_peak_t)),
     xmalloc(sizeof(tss_peak_t *) * (n ? n : 1)),
     xmalloc(sizeof(int) * (n ? n : 1)),
-    xcalloc(nw, sizeof(chrtags_t))};
+    xcalloc(nw, sizeof(chrtags_t)), hook, hook_ctx};
   long *weight = xmalloc(sizeof(long) * (cs->nchr ? cs->nchr : 1));
   for (int c = 0; c < cs->nchr; c++) weight[c] = first[c + 1] - first[c];
   int *corder = pool_order(weight, cs->nchr);
@@ -202,6 +213,30 @@ static void quantify(const tagdir_t *dir, const tss_result_t *res,
   free(corder);
   free(order);
   free(first);
+}
+
+static void quantify(const tagdir_t *dir, const tss_result_t *res,
+    const tagdir_t *cs, window_t *const *win, int nwin, int mode,
+    double **out) {
+  quantify_hook(dir, res, cs, win, nwin, mode, out, NULL, NULL);
+}
+
+// <prefix>.shape.txt: shape and read features of each cluster from the
+// csRNA library, computed in the csRNA counting pass (report only).
+typedef struct {
+  const shape_opts_t *o;
+  shape_region_t *regs;
+  shape_row_t *rows;
+  int *pcts;
+} shape_ctx_t;
+
+static void shape_hook(void *ctx, const int *peaks, int m, const chrtags_t *ct) {
+  shape_ctx_t *s = ctx;
+  for (int k = 0; k < m; k++) {
+    int i = peaks[k];
+    shape_regions(s->o, &s->regs[i], 1, ct, &s->rows[i],
+        s->pcts + (size_t)i * s->o->npct);
+  }
 }
 
 // Main -----------------------------------------------------------------------
@@ -301,6 +336,9 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   o.maxrna = "30000000000";
   o.mindistdiff = "0.15";
   o.rnastrand = "+";
+  o.shape_min = "0.5";
+  o.shape_pcts = "1e-99,0.1,0.2,0.5,0.8,0.9,1";
+  o.srna_sizes = "21-24";
 
   // As in findcsRNATSS.pl, a value is the next argument whatever it is.
   for (int i = 2; i < argc; i++) {
@@ -327,6 +365,9 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     else if (strcmp(a, "-maxRNALog2Fold") == 0) dst = &o.maxrna;
     else if (strcmp(a, "-minDistDiff") == 0) dst = &o.mindistdiff;
     else if (strcmp(a, "-rnaseqStrand") == 0) dst = &o.rnastrand;
+    else if (strcmp(a, "-shapeMinScore") == 0) dst = &o.shape_min;
+    else if (strcmp(a, "-shapePercentiles") == 0) dst = &o.shape_pcts;
+    else if (strcmp(a, "-srnaSizes") == 0) dst = &o.srna_sizes;
     if (dst != NULL) {
       if (i + 1 >= argc) quit("Missing value for %s", a);
       *dst = argv[++i];
@@ -343,6 +384,10 @@ int cmd_call(int argc, char **argv, const char *cmd) {
       o.metagene = 1;
     } else if (strcmp(a, "-noFilterRNA") == 0) {
       o.nofilter = 1;
+    } else if (strcmp(a, "-shape") == 0) {
+      o.shape = 1;
+    } else if (strcmp(a, "-noShape") == 0) {
+      o.noshape = 1;
     } else if (strcmp(a, "-homerCompat") == 0) {
       o.homer_compat = 1;
     } else if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) {
@@ -465,7 +510,45 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     if (w < 2) in_counts[w] = xmalloc(sizeof(double) * (n ? n : 1));
     rna_counts[w] = xmalloc(sizeof(double) * (n ? n : 1));
   }
-  quantify(td, &res, td, cswins, tr ? 3 : 2, TSS_STRAND_SAME, cs_counts);
+  // shape.txt: written by default, with -homerCompat only on request
+  int want_shape = !o.noshape && (o.shape || !o.homer_compat);
+  shape_opts_t so;
+  memset(&so, 0, sizeof(so));
+  double *spct = NULL;
+  char *ssizes = NULL, **sseq = NULL;
+  shape_ctx_t sctx = {&so, NULL, NULL, NULL};
+  if (want_shape) {
+    so.min_score = perl_num(o.shape_min);
+    shape_parse_pcts(o.shape_pcts, &spct, &so.npct);
+    so.pct = spct;
+    ssizes = shape_parse_sizes(o.srna_sizes);
+    so.srna = ssizes;
+    sctx.regs = xcalloc(n ? n : 1, sizeof(shape_region_t));
+    sctx.rows = xcalloc(n ? n : 1, sizeof(shape_row_t));
+    sctx.pcts = xcalloc((size_t)(n ? n : 1) * so.npct, sizeof(int));
+    for (int i = 0; i < n; i++) {
+      sctx.regs[i].start = res.peaks[i].start;
+      sctx.regs[i].end = res.peaks[i].end;
+      sctx.regs[i].strand = res.peaks[i].strand == 1 ? 1 : 0;
+    }
+    if (fasta != NULL) {
+      // One base either side, for the initiator at the cluster's edges
+      seq_region_t *sr = xmalloc(sizeof(seq_region_t) * (n ? n : 1));
+      sseq = xcalloc(n ? n : 1, sizeof(char *));
+      for (int i = 0; i < n; i++) {
+        sr[i].chr = td->chr[res.peaks[i].chr];
+        sr[i].start = res.peaks[i].start - 1;
+        sr[i].end = res.peaks[i].end + 1;
+        sr[i].id = i;
+      }
+      seqfreq_extract_plain(fasta, sr, n, sseq);
+      for (int i = 0; i < n; i++) sctx.regs[i].seq = sseq[i];
+      free(sr);
+      debug_mark("shape sequences");
+    }
+  }
+  quantify_hook(td, &res, td, cswins, tr ? 3 : 2, TSS_STRAND_SAME, cs_counts,
+      want_shape ? shape_hook : NULL, &sctx);
   debug_mark("csRNA counts");
   if (ti) quantify(ti, &res, td, wins, 2, TSS_STRAND_SAME, in_counts);
   debug_mark("input counts");
@@ -709,6 +792,30 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   }
   close_out(ftss, tss_path);
   close_out(fall, all_path);
+
+  // <prefix>.shape.txt, in the order of alltss.txt
+  if (want_shape) {
+    char *shape_path;
+    FILE *fsh = open_out(o.prefix, ".shape.txt", &shape_path);
+    shape_print_header(fsh, &so, "tssClusterID", 1);
+    for (int i = 0; i < n; i++) {
+      const tss_peak_t *p = &res.peaks[i];
+      const char *chr = td->chr[p->chr];
+      char dir = p->strand == 1 ? '-' : '+';
+      fprintf(fsh, "TSS-%s:%d-%d,%c", chr, p->start, p->end, dir);
+      shape_print_row(fsh, &so, &sctx.rows[i], sctx.pcts + (size_t)i * so.npct);
+      fprintf(fsh, "\t%lf\t%lf\n", p->dispersion, p->periodic);
+    }
+    close_out(fsh, shape_path);
+    free(shape_path);
+    for (int i = 0; sseq && i < n; i++) free(sseq[i]);
+    free(sseq);
+    free(sctx.regs);
+    free(sctx.rows);
+    free(sctx.pcts);
+    free(spct);
+    free(ssizes);
+  }
 
   // <prefix>.stats.txt
   char *stats_path;

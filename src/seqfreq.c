@@ -597,3 +597,26 @@ int seqfreq_extract(const char *fasta, seq_region_t *regions, int n,
   if (fixed(FIX_SEQUENCE)) return extract_clean(fasta, regions, n, &sink);
   return extract_all(fasta, regions, n, &sink);
 }
+
+// Each region writes its own slot, so the threads need no accumulator.
+static void store_seq(void *data, const seq_region_t *r, const char *seq) {
+  char **out = data;
+  free(out[r->id]);
+  out[r->id] = strdup(seq);
+}
+
+static void *same_data(void *data) {
+  return data;
+}
+
+static void no_join(void *data, void *part) {
+  (void)data;
+  (void)part;
+}
+
+int seqfreq_extract_plain(const char *fasta, seq_region_t *regions, int n,
+    char **out) {
+  for (int i = 0; i < n; i++) regions[i].strand = 0;
+  sink_t sink = {store_seq, out, same_data, no_join};
+  return extract_clean(fasta, regions, n, &sink);
+}

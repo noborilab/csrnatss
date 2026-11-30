@@ -45,4 +45,10 @@ int seqfreq_histogram(FILE *out, const char *fasta, seq_region_t *regions,
 int seqfreq_extract(const char *fasta, seq_region_t *regions, int n,
     void (*fn)(void *data, const seq_region_t *r, const char *seq), void *data);
 
+// The default (clean) extractor whatever the mode, storing each region's
+// sequence as out[id] (strand ignored, so always the + strand), in parallel
+// with -cpu. For report-only features that HOMER does not compute.
+int seqfreq_extract_plain(const char *fasta, seq_region_t *regions, int n,
+    char **out);
+
 #endif

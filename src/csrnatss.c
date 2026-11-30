@@ -28,6 +28,7 @@
 #include "pool.h"
 #include "tagdir.h"
 #include "callcs.h"
+#include "shape.h"
 #include "compat.h"
 #include "tsspeaks.h"
 #include "util.h"
@@ -43,6 +44,7 @@ static void usage_main(FILE *fp) {
     "Commands:\n"
     "  call        call TSS clusters like findcsRNATSS.pl\n"
     "  findpeaks   cluster tags into TSS regions, like `findPeaks -style tss`\n"
+    "  shape       TSS shape of given regions, like tssUtils' tssShapeFromBigWig\n"
     "\n"
     "Run `csrnatss <command> -h` for the options of a command.\n"
     "\n"
@@ -191,6 +193,8 @@ int main(int argc, char **argv) {
     rv = cmd_findpeaks(argc - 1, argv + 1, cmd);
   } else if (strcmp(argv[1], "call") == 0) {
     rv = cmd_call(argc - 1, argv + 1, cmd);
+  } else if (strcmp(argv[1], "shape") == 0) {
+    rv = cmd_shape(argc - 1, argv + 1, cmd);
   } else {
     fprintf(stderr, "[E::main] Unknown command: %s\n\n", argv[1]);
     usage_main(stderr);
