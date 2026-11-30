@@ -48,6 +48,8 @@ enum {
   FIX_EDGES = 1u << 6,
   // annotatePeaks.pl's gene table without the bug that resets a gene.
   FIX_GENES = 1u << 7,
+  // findPeaks header: the tag threshold line HOMER never prints.
+  FIX_HEADER = 1u << 8,
   FIX_ALL = ~0u
 };
 

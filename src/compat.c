@@ -42,6 +42,7 @@ static const struct {
   {"report", FIX_REPORT},
   {"edges", FIX_EDGES},
   {"genes", FIX_GENES},
+  {"header", FIX_HEADER},
 };
 
 void compat_set(int homer_compat) {

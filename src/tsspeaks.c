@@ -891,6 +891,10 @@ void tss_print_header(FILE *fp, const tss_result_t *res,
   fprintf(fp, "# effective number of tags used for normalization = %.1f\n",
       par->norm_total);
   fprintf(fp, "# Peaks have been centered at maximum tag pile-up\n");
+  // HOMER's branch for this line tests the Poisson mode twice and never runs.
+  if (fixed(FIX_HEADER)) {
+    fprintf(fp, "# Manual tag threshold = %.1f\n", res->tag_thresh);
+  }
   fprintf(fp, "# number of putative peaks = %d\n", res->num_putative);
   if (par->local_fold > 0 || par->poisson_local < 1.0) {
     fprintf(fp, "#\n");
