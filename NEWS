@@ -1,5 +1,15 @@
-CHANGES IN VERSION 0.2.0 (in development)
------------------------------------------
+CHANGES IN VERSION 0.2.0 (2026-11-30)
+-------------------------------------
+
+* New `call` command: findcsRNATSS.pl end to end for runs without gene
+  annotation (no -gtf, -genome none or a FASTA file), with or without an
+  input library. It writes <prefix>.tss.txt, .alltss.txt, .stats.txt and,
+  with a FASTA genome, .tss.txt.freq.tsv with the same contents as HOMER
+  (rows of the TSS tables in a fixed order rather than Perl's hash order).
+  This includes the annotatePeaks.pl/getPeakTags quantification, the input
+  filter, the antisense counts, the nucleotide frequency histogram and
+  HOMER's fatal divisions by zero. About six times faster than
+  findcsRNATSS.pl on the test libraries.
 
 * Tag directories may hold gzip-compressed chromosome files
   (<chr>.tags.tsv.gz, one or several gzip members), read through zlib with

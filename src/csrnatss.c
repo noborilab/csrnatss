@@ -30,6 +30,7 @@
 #include <string.h>
 #include "homerutil.h"
 #include "tagdir.h"
+#include "callcs.h"
 #include "tsspeaks.h"
 #include "util.h"
 #include "version.h"
@@ -42,6 +43,7 @@ static void usage_main(FILE *fp) {
     "Usage: csrnatss <command> [options]\n"
     "\n"
     "Commands:\n"
+    "  call        call TSS clusters like findcsRNATSS.pl (without annotation)\n"
     "  findpeaks   cluster tags into TSS regions, like `findPeaks -style tss`\n"
     "\n"
     "Run `csrnatss <command> -h` for the options of a command.\n"
@@ -105,7 +107,6 @@ static int cmd_findpeaks(int argc, char **argv, char *cmd) {
   const char *outfile = NULL;
   tss_params_t par;
   tss_params_default(&par);
-  int have_thresh = 0;
 
   // Values are parsed with sscanf like findPeaks.cpp does, so malformed
   // numbers behave the same (the default is kept).
@@ -119,52 +120,16 @@ static int cmd_findpeaks(int argc, char **argv, char *cmd) {
       if (strcmp(s, "tss") != 0 && strcmp(s, "tsr") != 0) {
         quit("Only -style tss is supported");
       }
-    } else if (strcmp(a, "-size") == 0) {
-      (void)sscanf(next_arg(argc, argv, &i), "%d", &par.peak_size);
-    } else if (strcmp(a, "-minDist") == 0) {
-      int md = 0;
-      (void)sscanf(next_arg(argc, argv, &i), "%d", &md);
-      if (md < 1) {
-        fprintf(stderr, "!!! -minDist set to a value less than 1 - must be 1 or greater.  Using default...\n");
-        md = 0;
-      }
-      par.min_dist = md;
-    } else if (strcmp(a, "-ntagThreshold") == 0) {
-      double f = 0.0;
-      (void)sscanf(next_arg(argc, argv, &i), "%lf", &f);
-      par.tag_thresh = f;
-      par.normalize_thresh = 1;
-      have_thresh = 1;
-    } else if (strcmp(a, "-tagThreshold") == 0 || strcmp(a, "-minReadDepth") == 0) {
-      double f = 0.0;
-      (void)sscanf(next_arg(argc, argv, &i), "%lf", &f);
-      par.tag_thresh = f;
-      have_thresh = 1;
-    } else if (strcmp(a, "-L") == 0) {
-      double f = 4.0;
-      (void)sscanf(next_arg(argc, argv, &i), "%lf", &f);
-      par.local_fold = f;
-    } else if (strcmp(a, "-LP") == 0) {
-      double f = 1.0;
-      (void)sscanf(next_arg(argc, argv, &i), "%lf", &f);
-      par.poisson_local = f;
-    } else if (strcmp(a, "-localSize") == 0) {
-      int s = 0;
-      (void)sscanf(next_arg(argc, argv, &i), "%d", &s);
-      par.local_size = s;
-    } else if (strcmp(a, "-norm") == 0) {
-      (void)sscanf(next_arg(argc, argv, &i), "%lf", &par.norm_total);
-    } else if (strcmp(a, "-gsize") == 0) {
-      double dsize = 0.0;
-      (void)sscanf(next_arg(argc, argv, &i), "%lf", &dsize);
-      par.gsize = (long long)dsize;
+    } else if (strcmp(a, "-o") != 0 && a[0] == '-' &&
+        i + 1 < argc && tss_params_set(&par, a, argv[i + 1])) {
+      i++;
     } else if (strcmp(a, "-o") == 0) {
       outfile = next_arg(argc, argv, &i);
     } else {
       quit("Unknown or unsupported option: %s (see csrnatss findpeaks -h)", a);
     }
   }
-  if (!have_thresh) {
+  if (!par.have_thresh) {
     quit("One of -ntagThreshold or -tagThreshold is required");
   }
   if (par.peak_size < 1) quit("-size must be at least 1");
@@ -218,6 +183,8 @@ int main(int argc, char **argv) {
   int rv;
   if (strcmp(argv[1], "findpeaks") == 0) {
     rv = cmd_findpeaks(argc - 1, argv + 1, cmd);
+  } else if (strcmp(argv[1], "call") == 0) {
+    rv = cmd_call(argc - 1, argv + 1, cmd);
   } else {
     fprintf(stderr, "[E::main] Unknown command: %s\n\n", argv[1]);
     usage_main(stderr);

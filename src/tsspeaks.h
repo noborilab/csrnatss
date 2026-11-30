@@ -53,9 +53,15 @@ typedef struct tss_params_s {
   int normalize_thresh;   // 1 if -ntagThreshold was given
   double norm_total;      // -norm (default 1e7)
   long long gsize;        // -gsize (default 2e9)
+  int have_thresh;        // a threshold option was given
 } tss_params_t;
 
 void tss_params_default(tss_params_t *p);
+
+// Applies a findPeaks option (-size, -minDist, -ntagThreshold,
+// -tagThreshold, -L, -LP, -localSize, -norm, -gsize) with findPeaks' parsing.
+// Returns 0 if the option is not one of these.
+int tss_params_set(tss_params_t *p, const char *opt, const char *val);
 
 typedef struct tss_peak_s {
   int chr;                // index into tagdir_t.chr (chrcmp order)
@@ -122,5 +128,15 @@ void tss_print_peaks(FILE *fp, const tss_result_t *res,
 void tss_cluster_run(tss_result_t *res, tss_params_t *par, const tagdir_t *td);
 
 void tss_result_free(tss_result_t *res);
+
+// Pieces shared with the quantification in callcs.c, which reproduces
+// getPeakTags and therefore the same ChrPeaks code paths:
+// ChrPeaks::sort (qsort with cmpPeaks on the current tag windows),
+void tss_sort_chr(tss_peak_t **arr, int n);
+// ChrPeaks::countPeakTagsLowMemory for same-strand tags (STRAND_SEPARATE and
+// POSITIVE_STRAND take the same branch), leaving each count in ->cnt,
+void tss_count_tags(tss_peak_t **arr, int n, const chrtags_t *ct);
+// and the normalized tag count column of Peak::print.
+int tss_format_value(char *buf, size_t size, float v);
 
 #endif

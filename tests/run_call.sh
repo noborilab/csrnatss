@@ -1,0 +1,158 @@
+#!/bin/bash
+# Compare `csrnatss call` with HOMER's findcsRNATSS.pl (no annotation) on the
+# jobs listed by call_jobs.sh. Each program runs in its own directory with
+# output prefix "out", and the comparison is, per file:
+#   out.tss.txt, out.alltss.txt   header line first, then rows sorted (HOMER
+#                                 writes them in Perl hash order)
+#   out.stats.txt                 identical apart from the "cmd =" and
+#                                 "Random number used" lines
+#   out.tss.txt.freq.tsv          identical
+# plus the same set of out.* files and the same exit status. Run run.sh first
+# (or set CSRNATSS_TEST_GEN) for the jobs on generated edge-case and gzipped
+# tag directories.
+#
+# Requires findcsRNATSS.pl and HOMER's helpers on the PATH. Environment:
+#   CSRNATSS_TEST_UPDATED, CSRNATSS_TEST_BAM2TD, CSRNATSS_TEST_SYNTH2,
+#   CSRNATSS_TEST_FASTA, CSRNATSS_TEST_SYNTH_FASTA   data (see call_jobs.sh)
+#   CSRNATSS_TEST_OUT    scratch directory (default tests/_out)
+#   CSRNATSS_TEST_JOBS   parallel jobs (default: half the CPUs, at least 1)
+#   CSRNATSS_TEST_SETS   labels to run (default "updated bam2td synthetic edge")
+#   CSRNATSS_TEST_QUICK=1  only the pipeline's parameters
+#   CSRNATSS_TEST_HOMER_TWICE=1  also run HOMER a second time and compare the
+#                        two HOMER runs with the same rules
+set -uo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+CSRNATSS=${CSRNATSS:-"$SCRIPT_DIR/../csrnatss"}
+OUT=${CSRNATSS_TEST_OUT:-"$SCRIPT_DIR/_out"}/call
+NCPU=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
+JOBS=${CSRNATSS_TEST_JOBS:-$(( NCPU / 2 > 0 ? NCPU / 2 : 1 ))}
+TWICE=${CSRNATSS_TEST_HOMER_TWICE:-0}
+
+if [ ! -x "$CSRNATSS" ]; then
+  echo "csrnatss binary not found at $CSRNATSS; run make first." >&2
+  exit 2
+fi
+if ! command -v findcsRNATSS.pl >/dev/null 2>&1; then
+  echo "findcsRNATSS.pl was not found; put HOMER's bin/ on the PATH." >&2
+  exit 2
+fi
+if [ -z "${CSRNATSS_TEST_BAM2TD:-}" ] && [ -d "${CSRNATSS_TEST_OUT:-$SCRIPT_DIR/_out}/bam2td" ]; then
+  export CSRNATSS_TEST_BAM2TD="${CSRNATSS_TEST_OUT:-$SCRIPT_DIR/_out}/bam2td"
+fi
+
+rm -rf "$OUT"
+mkdir -p "$OUT"
+JOBLIST="$OUT/jobs.txt"
+RESULTS="$OUT/results.txt"
+SETS=${CSRNATSS_TEST_SETS:-"updated bam2td synthetic edge"}
+bash "$SCRIPT_DIR/call_jobs.sh" | awk -F'\t' -v sets=" $SETS " 'index(sets, " " $1 " ")' > "$JOBLIST"
+: > "$RESULTS"
+NJOBS=$(wc -l < "$JOBLIST" | tr -d ' ')
+echo "Running $NJOBS findcsRNATSS.pl comparisons with $JOBS parallel jobs"
+
+# compare_dirs <a> <b>: prints differences, returns non-zero if any
+compare_dirs() {
+  local a=$1 b=$2 bad=0 f
+  if [ "$(cat "$a/exit.txt")" != "$(cat "$b/exit.txt")" ]; then
+    echo "exit status: $(cat "$a/exit.txt") vs $(cat "$b/exit.txt")"; bad=1
+  fi
+  local fa fb
+  fa=$(cd "$a" && ls out.* 2>/dev/null | tr '\n' ' ')
+  fb=$(cd "$b" && ls out.* 2>/dev/null | tr '\n' ' ')
+  if [ "$fa" != "$fb" ]; then
+    echo "files: [$fa] vs [$fb]"; bad=1
+  fi
+  for f in out.tss.txt out.alltss.txt; do
+    [ -f "$a/$f" ] && [ -f "$b/$f" ] || continue
+    if ! cmp -s <(head -n 1 "$a/$f"; tail -n +2 "$a/$f" | LC_ALL=C sort) \
+                <(head -n 1 "$b/$f"; tail -n +2 "$b/$f" | LC_ALL=C sort); then
+      echo "$f differs"; bad=1
+    fi
+  done
+  f=out.stats.txt
+  if [ -f "$a/$f" ] && [ -f "$b/$f" ]; then
+    if ! cmp -s <(grep -v '^cmd = \|^Random number used' "$a/$f") \
+                <(grep -v '^cmd = \|^Random number used' "$b/$f"); then
+      echo "$f differs"; bad=1
+    fi
+  fi
+  f=out.tss.txt.freq.tsv
+  if [ -f "$a/$f" ] && [ -f "$b/$f" ] && ! cmp -s "$a/$f" "$b/$f"; then
+    echo "$f differs"; bad=1
+  fi
+  return $bad
+}
+
+run_one() {  # run_one <job number>
+  local n=$1 line label cs in genome args hcs hin iopt hopt d
+  line=$(sed -n "${n}p" "$JOBLIST")
+  IFS=$'\t' read -r label cs in genome args hcs hin <<< "$line"
+  [ -n "$hcs" ] || hcs=$cs
+  [ -n "$hin" ] || hin=$in
+  iopt=""
+  hopt=""
+  [ "$in" != "-" ] && iopt="-i $in" && hopt="-i $hin"
+  d="$OUT/job$n"
+  mkdir -p "$d/homer" "$d/csrnatss"
+  # shellcheck disable=SC2086
+  (cd "$d/homer" && findcsRNATSS.pl "$hcs" $hopt -o out -genome "$genome" $args \
+    > run.log 2>&1; echo $? > exit.txt)
+  # shellcheck disable=SC2086
+  (cd "$d/csrnatss" && "$CSRNATSS" call "$cs" $iopt -o out -genome "$genome" $args \
+    > run.log 2>&1; echo $? > exit.txt)
+  # Where HOMER read other directories, its report names those paths.
+  if [ "$hcs" != "$cs" ] && [ -f "$d/csrnatss/out.stats.txt" ]; then
+    awk -v a="($cs)" -v b="($hcs)" -v c="($in)" -v e="($hin)" \
+      '{i = index($0, a); if (i) $0 = substr($0, 1, i - 1) b substr($0, i + length(a));
+        i = index($0, c); if (i) $0 = substr($0, 1, i - 1) e substr($0, i + length(c)); print}' \
+      "$d/csrnatss/out.stats.txt" > "$d/csrnatss/stats.tmp" && mv "$d/csrnatss/stats.tmp" "$d/csrnatss/out.stats.txt"
+  fi
+  local desc
+  desc="$label $(basename "$cs") $( [ "$in" != - ] && basename "$in" || echo no-input) $( [ "$genome" = none ] && echo none || echo fasta) $args"
+  local diffs
+  diffs=$(compare_dirs "$d/homer" "$d/csrnatss")
+  if [ $? -eq 0 ]; then
+    printf 'PASS\t%s\t%s\n' "$label" "$desc" >> "$RESULTS"
+  else
+    printf 'FAIL\t%s\t%s\t(job%s: %s)\n' "$label" "$desc" "$n" "$(echo "$diffs" | tr '\n' ';')" >> "$RESULTS"
+  fi
+  if [ "$TWICE" = 1 ]; then
+    mkdir -p "$d/homer2"
+    # shellcheck disable=SC2086
+    (cd "$d/homer2" && findcsRNATSS.pl "$hcs" $hopt -o out -genome "$genome" $args \
+      > run.log 2>&1; echo $? > exit.txt)
+    diffs=$(compare_dirs "$d/homer" "$d/homer2")
+    if [ $? -eq 0 ]; then
+      printf 'HOMER-SAME\t%s\t%s\n' "$label" "$desc" >> "$RESULTS"
+    else
+      printf 'HOMER-DIFFERS\t%s\t%s\t(job%s: %s)\n' "$label" "$desc" "$n" "$(echo "$diffs" | tr '\n' ';')" >> "$RESULTS"
+    fi
+  fi
+}
+export -f run_one compare_dirs
+export CSRNATSS OUT JOBLIST RESULTS TWICE
+
+seq 1 "$NJOBS" | xargs -P "$JOBS" -I{} bash -c 'run_one "$1"' _ {}
+
+npass=$(grep -c '^PASS' "$RESULTS" || true)
+nfail=$(grep -c '^FAIL' "$RESULTS" || true)
+echo
+for label in updated bam2td synthetic edge; do
+  t=$(awk -F'\t' -v l="$label" '($1=="PASS"||$1=="FAIL") && $2==l' "$RESULTS" | wc -l | tr -d ' ')
+  p=$(awk -F'\t' -v l="$label" '$1=="PASS" && $2==l' "$RESULTS" | wc -l | tr -d ' ')
+  [ "$t" -gt 0 ] && echo "  $label: $p / $t"
+done
+if [ "$TWICE" = 1 ]; then
+  echo "  HOMER run twice: $(grep -c '^HOMER-SAME' "$RESULTS") identical, $(grep -c '^HOMER-DIFFERS' "$RESULTS") different"
+fi
+echo "$npass passed, $nfail failed (details in $RESULTS)"
+if [ $((npass + nfail)) -ne "$NJOBS" ]; then
+  echo "$((NJOBS - npass - nfail)) comparisons did not report a result" >&2
+  exit 1
+fi
+if [ "$nfail" -gt 0 ]; then
+  grep '^FAIL' "$RESULTS" | cut -f2-
+  exit 1
+fi
+exit 0

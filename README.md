@@ -6,17 +6,17 @@ site (TSS) caller for capped small RNA sequencing (csRNA-seq) that ships with
 output identical to HOMER's, row for row and byte for byte, without needing a
 HOMER installation, Perl, or HOMER's helper programs at run time.
 
-The port is being written in stages. This version (0.1.0) covers the first
-one, the `findpeaks` command, which reproduces the clustering step that
-`findcsRNATSS.pl` delegates to HOMER's `findPeaks`:
+The port is being written in stages. This version (0.2.0) has two commands:
 
-```sh
-findPeaks <tag directory> -style tss -L <fold> -size <size> -ntagThreshold <n> [-minDist <d>]
-```
+- `csrnatss call` runs the whole of `findcsRNATSS.pl` for analyses without
+  gene annotation (no `-gtf`, and `-genome` omitted, `none` or a FASTA file),
+  with or without an input library, and writes the same `tss.txt`,
+  `alltss.txt`, `stats.txt` and `tss.txt.freq.tsv` files.
+- `csrnatss findpeaks` reproduces the clustering step that `findcsRNATSS.pl`
+  delegates to HOMER's `findPeaks <dir> -style tss`.
 
-Input enrichment, GTF-based threshold selection and the `tss.txt`/`stats.txt`
-outputs will follow in later stages, which will reuse the clustering module in
-`src/tsspeaks.c`.
+GTF-based threshold selection, HOMER's preconfigured genomes and RNA-seq
+(`-rna`) will follow in later stages.
 
 csrnatss is derived from HOMER's source code and, like HOMER, is free software
 under the GNU General Public License version 3 or later (see `LICENSE` and
@@ -25,12 +25,7 @@ under the GNU General Public License version 3 or later (see `LICENSE` and
 ## Installation
 
 Requires a C compiler (GCC or Clang), GNU Make and zlib (linked
-dynamically). To build against a zlib outside the default search paths, such
-as one in a conda environment, pass its locations to make:
-
-```sh
-make CPPFLAGS=-I$CONDA_PREFIX/include LDFLAGS="-L$CONDA_PREFIX/lib -Wl,-rpath,$CONDA_PREFIX/lib"
-```
+dynamically).
 
 ```sh
 cd csrnatss
@@ -39,12 +34,57 @@ make test      # compare against HOMER (optional, see Testing below)
 make install   # copy csrnatss to /usr/local/bin (optional, PREFIX=... to change)
 ```
 
+To build against a zlib outside the default search paths, such as one in a
+conda environment, pass its locations to make:
+
+```sh
+make CPPFLAGS=-I$CONDA_PREFIX/include LDFLAGS="-L$CONDA_PREFIX/lib -Wl,-rpath,$CONDA_PREFIX/lib"
+```
+
 `make debug` builds with the address and undefined behaviour sanitizers.
 Please do not add `-ffast-math` or change `-ffp-contract` when building,
 because exact agreement with HOMER depends on the compiler's default floating
 point behaviour, which is also how HOMER itself is compiled.
 
 ## Usage
+
+### csrnatss call
+
+```sh
+csrnatss call <csRNA tag dir> -i <input tag dir> -o <prefix> -genome <genome.fa|none> \
+    -size 100 -ntagThreshold 3 -pseudoCount 1.0 -defaultLog2Fold 1 -L 2
+```
+
+This takes the arguments of `findcsRNATSS.pl` and produces the same files.
+On this path the script
+
+1. calls TSS clusters with `findPeaks <csRNA dir> -style tss -L <L> -size
+   <size> -ntagThreshold <n> [-minDist <d>]` (the `findpeaks` command below);
+2. counts csRNA and input reads in 150 bp around each cluster (via
+   `annotatePeaks.pl -size 150 -d ...`, i.e. `getPeakTags`), normalized to 10
+   million reads, and computes the log2 ratio over input with the pseudo count;
+3. counts reads on the opposite strand in the antisense region (`-500,100`
+   relative to the cluster by default) for the bidirectional ratio;
+4. calls a cluster valid when its log2 ratio over input exceeds
+   `-defaultLog2Fold` (no input: every cluster is valid), and writes all
+   clusters to `<prefix>.alltss.txt`, the valid ones to `<prefix>.tss.txt`,
+   and a report to `<prefix>.stats.txt`;
+5. with a FASTA genome, writes position-specific nucleotide and dinucleotide
+   frequencies for 2 kb around the valid clusters to
+   `<prefix>.tss.txt.freq.tsv` (`annotatePeaks.pl -size 2000 -hist 1 -di`).
+
+The columns that depend on gene annotation or RNA-seq hold HOMER's
+placeholder values on this path (`annotation` is `other`, the RNA columns are
+`na`, the closest-TSS distance is `NA` so every cluster is "distal", and every
+cluster is "unstable"), exactly as `findcsRNATSS.pl` writes them. Options that
+only matter with annotation or RNA-seq (`-includeSingleExons`, `-metagene`,
+`-minDistDiff`, `-maxInputLog2Fold`, `-maxRNALog2Fold`, `-stableThreshold`,
+`-senseRegion`, `-rnaRegion`, `-fisherExact`, `-noFilterRNA`, `-rnaseqStrand`)
+are accepted and have the same (lack of) effect as in HOMER, and `-cpu` is
+accepted and ignored. `-gtf`, `-rna`, HOMER genome names and FASTA
+directories are rejected for now.
+
+### csrnatss findpeaks
 
 ```sh
 csrnatss findpeaks <tag directory> -size 100 -L 2 -ntagThreshold 3 > tsr.txt
@@ -76,9 +116,19 @@ FDR-based threshold (its default when neither is given) is not implemented;
 
 ## How exact is it?
 
-Every data row is identical to HOMER's, and so is every `#` header line except
-`# cmd = ...`, which records the command line and therefore names a different
-program. The tag directory line prints the path as given, as HOMER does.
+For `findpeaks`, every data row is identical to HOMER's, and so is every `#`
+header line except `# cmd = ...`, which records the command line and therefore
+names a different program. The tag directory line prints the path as given, as
+HOMER does.
+
+For `call`, the files have the same rows and columns as `findcsRNATSS.pl`'s,
+byte for byte, but the rows of `tss.txt` and `alltss.txt` come in a different
+order: HOMER writes them in Perl's hash order, which changes from run to run,
+while csrnatss uses the order of the findPeaks output. `stats.txt` differs
+only in the `cmd =` line and in the "Random number used" line, where HOMER
+reports the random number behind its temporary file names; csrnatss uses no
+temporary files and prints a number derived from its command line, so that
+repeated runs give identical files.
 
 Getting there required reproducing a few things beyond the algorithm itself,
 which are worth knowing about because they also explain some of HOMER's
@@ -120,6 +170,36 @@ can never run; `# tags per bp` is not halved for strand-separate peak finding
 while `# expected tags per peak` uses half the peak size; and the focus ratio's
 denominator starts at 1.
 
+For `call`, the remaining details come from the Perl scripts and the HOMER
+programs that `findcsRNATSS.pl` runs, and were reproduced the same way:
+
+- **Coordinates.** Regions are resized with `adjustPeakFile.pl`'s arithmetic
+  (sizes are inclusive, so `-size 150` gives 151 bp, and centres round up on
+  the minus strand). An antisense region that starts before position 0 is
+  silently dropped by `bed2pos.pl`, and its cluster then reports `na` for the
+  four antisense columns.
+- **Counting.** `getPeakTags` counts reads with the same `ChrPeaks` code as
+  findPeaks, including the tie behaviour described above, and sorts each
+  chromosome's regions three times before counting; csrnatss repeats those
+  sorts on the same arrays. Counts are printed with two decimals, multiplied
+  by 1e7 over the library's total from `tagInfo.txt` (the second line, as
+  `HomerConfig::readTagInfo` reads it) and printed with two decimals again.
+- **Perl arithmetic.** Ratios are computed from the printed two-decimal
+  strings and printed with Perl's `%.15g`. Where Perl would die, csrnatss
+  stops in the same place: with `-pseudoCount 0` and a zero count the log2
+  ratio divides by zero, and no output is written (exit status 25, which is
+  what Perl's `die` returns there); when no cluster is valid, the report
+  divides by zero after its first block, so `stats.txt` ends after "total over
+  both" and no frequency file is written (exit status 255). Both are HOMER's
+  behaviour, reproduced rather than fixed.
+- **Sequences.** `homerTools extract` pads a region starting before the
+  chromosome with N but still copies the full region length after it, and
+  keeps a carriage return of CRLF FASTA files as an N; `homerTools freq`
+  counts 2000 positions while `annotatePeaks.pl` prints 2001 bins, so the
+  last row is all zeros. If no sequence can be extracted at all (the FASTA
+  lacks the libraries' chromosomes), `homerTools freq` crashes and the file
+  has positions only; csrnatss writes the same.
+
 ### Compressed tag directories
 
 Unlike HOMER, csrnatss also reads tag directories whose chromosome files are
@@ -141,9 +221,14 @@ since they only differ in fields that do not matter here.
 
 ### Not supported (yet)
 
-- HOMER's FDR and Poisson threshold modes (`-fdr`, `-poisson`, or no
-  threshold option), input directories (`-i`), clonal filtering (`-C`) and the
-  other peak styles.
+- In `call`: gene annotation (`-gtf`, HOMER genome names, and with them the
+  annotation-based input threshold and `inputDistribution.txt`), RNA-seq
+  (`-rna`), and FASTA genomes given as a directory. A FASTA path ending in
+  `r` is refused, because `annotatePeaks.pl` reads a trailing `r` as its
+  request for a masked genome and then fails.
+- In `findpeaks`: HOMER's FDR and Poisson threshold modes (`-fdr`, `-poisson`,
+  or no threshold option), input directories (`-i`), clonal filtering (`-C`)
+  and the other peak styles.
 - Tag directories stored as a single `genome.tags.tsv` file
   (`singleTagFile=true`) or holding methylation data (`mC=true`); both are
   rejected with an error.
@@ -153,21 +238,35 @@ since they only differ in fields that do not matter here.
 ## Performance
 
 csrnatss processes one chromosome at a time and reads each chromosome's tags
-once, where findPeaks reads them six times and allocates hash tables with ten
-million buckets. With `-size 100 -L 2 -ntagThreshold 3` on the 16 Arabidopsis
-test libraries (0.6 to 2 million tag positions, macOS on Apple silicon, best of
-three runs), csrnatss took 0.19 to 0.63 s against 0.82 to 2.68 s for findPeaks,
-and used 21 to 53 MB of memory against 146 to 245 MB.
+once per step, where findPeaks reads them six times and allocates hash tables
+with ten million buckets, and `findcsRNATSS.pl` runs a dozen Perl and C++
+programs through temporary files. With `-size 100 -L 2 -ntagThreshold 3` on
+the 16 Arabidopsis test libraries (0.6 to 2 million tag positions, macOS on
+Apple silicon, best of three runs), `findpeaks` took 0.19 to 0.63 s against
+0.82 to 2.68 s for findPeaks, and used 21 to 53 MB of memory against 146 to
+245 MB. With the pipeline's full `findcsRNATSS.pl` command on the four
+csRNA/input pairs and the TAIR10 FASTA, `call` took 0.7 to 1.5 s against 4.8
+to 9.2 s, and used 34 to 65 MB against 149 to 187 MB for HOMER's largest
+process. Much of csrnatss' memory goes to the chromosome sequence held while
+cutting out the 2 kb windows, as in `homerTools extract`.
 
 ## Testing
 
-`make test` runs `tests/run.sh`, which runs HOMER's `findPeaks -style tss` and
-`csrnatss findpeaks` side by side and compares the outputs, ignoring only the
-`# cmd =` line. It needs HOMER's `bin/` directory on the `PATH`. The parameter
+`make test` runs two comparisons with HOMER. `tests/run_call.sh` runs
+`findcsRNATSS.pl` and `csrnatss call` side by side (each in its own directory)
+on real csRNA/input pairs with and without input, with a FASTA genome and
+with `none`, on the synthetic test data (including input libraries called as
+csRNA, which trigger HOMER's division by zero) and on edge cases, and compares
+every output file under the rules above; with `CSRNATSS_TEST_HOMER_TWICE=1` it
+also runs HOMER twice to separate HOMER's own run-to-run variation from real
+differences. `tests/run.sh` runs HOMER's `findPeaks -style tss` and `csrnatss
+findpeaks` side by side and compares the outputs, ignoring only the `# cmd =`
+line. It needs HOMER's `bin/` directory on the `PATH`. Its parameter
 grid covers peak sizes 100 and 150, `-L` 2 and 4, `-ntagThreshold` 3, 5 and
 15, each with and without `-minDist 50`, plus a few runs exercising the other
 options. The data sets, and how to point the script at other locations through
-environment variables, are described at the top of `tests/run.sh`; edge-case
+environment variables, are described at the top of `tests/run.sh`, `tests/run_call.sh` and
+`tests/call_jobs.sh`; edge-case
 tag directories (unsorted and paired-end files, fractional tag counts,
 `chr`-style names, long reads, no genome size estimate) are generated by
 `tests/make_edge_dirs.sh`, and gzipped copies of a few directories are

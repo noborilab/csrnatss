@@ -51,6 +51,57 @@ void tss_params_default(tss_params_t *p) {
   p->normalize_thresh = 0;
   p->norm_total = DEFAULT_NORM_TOTAL;
   p->gsize = DEFAULT_GSIZE;
+  p->have_thresh = 0;
+}
+
+// Option values are parsed with sscanf like findPeaks.cpp main() does, so a
+// malformed number behaves the same way there and here (for most options the
+// previous value is kept, for -L, -LP, -localSize and -minDist the fallback
+// HOMER initializes its temporary with is used).
+int tss_params_set(tss_params_t *p, const char *opt, const char *val) {
+  if (strcmp(opt, "-size") == 0) {
+    (void)sscanf(val, "%d", &p->peak_size);
+  } else if (strcmp(opt, "-minDist") == 0) {
+    int md = 0;
+    (void)sscanf(val, "%d", &md);
+    if (md < 1) {
+      fprintf(stderr, "!!! -minDist set to a value less than 1 - must be 1 or greater.  Using default...\n");
+      md = 0;
+    }
+    p->min_dist = md;
+  } else if (strcmp(opt, "-ntagThreshold") == 0) {
+    double f = 0.0;
+    (void)sscanf(val, "%lf", &f);
+    p->tag_thresh = f;
+    p->normalize_thresh = 1;
+    p->have_thresh = 1;
+  } else if (strcmp(opt, "-tagThreshold") == 0 || strcmp(opt, "-minReadDepth") == 0) {
+    double f = 0.0;
+    (void)sscanf(val, "%lf", &f);
+    p->tag_thresh = f;
+    p->have_thresh = 1;
+  } else if (strcmp(opt, "-L") == 0) {
+    double f = 4.0;
+    (void)sscanf(val, "%lf", &f);
+    p->local_fold = f;
+  } else if (strcmp(opt, "-LP") == 0) {
+    double f = 1.0;
+    (void)sscanf(val, "%lf", &f);
+    p->poisson_local = f;
+  } else if (strcmp(opt, "-localSize") == 0) {
+    int s = 0;
+    (void)sscanf(val, "%d", &s);
+    p->local_size = s;
+  } else if (strcmp(opt, "-norm") == 0) {
+    (void)sscanf(val, "%lf", &p->norm_total);
+  } else if (strcmp(opt, "-gsize") == 0) {
+    double dsize = 0.0;
+    (void)sscanf(val, "%lf", &dsize);
+    p->gsize = (long long)dsize;
+  } else {
+    return 0;
+  }
+  return 1;
 }
 
 // Comparators ------------------------------------------------------------------
@@ -157,7 +208,7 @@ static void order_by_keys(tss_peak_t **arr, int n, int nlevels) {
 // Library operations -----------------------------------------------------------
 
 // ChrPeaks::sort: qsort of the current array, skipped below two peaks.
-static void sort_chr(tss_peak_t **arr, int n) {
+void tss_sort_chr(tss_peak_t **arr, int n) {
   if (n < 2) return;
   qsort(arr, n, sizeof(tss_peak_t *), cmp_peaks);
 }
@@ -186,7 +237,7 @@ static void set_tag_size_ref_pos(tss_peak_t **arr, int n, int so, int eo) {
       p->tag_end = p->ref_pos - so;
     }
   }
-  sort_chr(arr, n);
+  tss_sort_chr(arr, n);
 }
 
 // PeakLibrary::setPeakTagSizeFixed(0, 0), including its sortChr().
@@ -197,7 +248,7 @@ static void set_tag_size_fixed(tss_peak_t **arr, int n) {
     p->tag_end = p->end;
     p->ref_pos = p->strand == 0 ? p->start : p->end;
   }
-  sort_chr(arr, n);
+  tss_sort_chr(arr, n);
 }
 
 // Running maximum of tag_end, used by both tag walks below to know when a
@@ -219,7 +270,7 @@ static int *finished_lengths(tss_peak_t **arr, int n) {
 // starts at or after the tag, after counting it, so with two same-strand
 // peaks sharing a tagStart only the first in array order gets the tag. That
 // is why the array order has to match HOMER's exactly.
-static void count_peak_tags(tss_peak_t **arr, int n, const chrtags_t *ct) {
+void tss_count_tags(tss_peak_t **arr, int n, const chrtags_t *ct) {
   if (n == 0) return;
   int *fin = finished_lengths(arr, n);
   for (int i = 0; i < n; i++) arr[i]->cnt = 0.0;
@@ -676,7 +727,7 @@ void tss_cluster_chr(tss_result_t *res, const tss_params_t *par,
   res->num_putative += n;
   order_by_keys(arr, n, 1);
   copy_into_library(arr, n);
-  sort_chr(arr, n);
+  tss_sort_chr(arr, n);
 
   // findPeaks: setPeakTagSizeRefPos(NULL_OFFSET, -half, half) with
   // half = (peakSize+1)/2.
@@ -688,10 +739,10 @@ void tss_cluster_chr(tss_result_t *res, const tss_params_t *par,
     int half = par->peak_size / 2;
     int half_local = par->local_size / 2;
     set_tag_size_ref_pos(arr, n, -1 * half, half);
-    count_peak_tags(arr, n, ct);
+    tss_count_tags(arr, n, ct);
     for (int i = 0; i < n; i++) arr[i]->local_fold = arr[i]->cnt;
     set_tag_size_ref_pos(arr, n, -1 * half_local, half_local);
-    count_peak_tags(arr, n, ct);
+    tss_count_tags(arr, n, ct);
 
     double peak_length = (double)par->peak_size;
     double local_length = (double)(par->local_size - par->peak_size);
@@ -734,7 +785,7 @@ void tss_cluster_chr(tss_result_t *res, const tss_params_t *par,
     n = ngood;
     order_by_keys(arr, n, 2);
     copy_into_library(arr, n);
-    sort_chr(arr, n);
+    tss_sort_chr(arr, n);
   }
 
   // Final counts (end of PeakFinder::findPeaks).
@@ -743,7 +794,7 @@ void tss_cluster_chr(tss_result_t *res, const tss_params_t *par,
     arr[i]->fix_start = arr[i]->tag_start;
     arr[i]->fix_end = arr[i]->tag_end;
   }
-  count_peak_tags(arr, n, ct);
+  tss_count_tags(arr, n, ct);
   for (int i = 0; i < n; i++) {
     arr[i]->v = arr[i]->cnt;
     arr[i]->count = arr[i]->v;
@@ -879,24 +930,26 @@ void tss_print_header(FILE *fp, const tss_result_t *res,
   fprintf(fp, "\n");
 }
 
+// The normalized tag count as Peak::print writes it, with fewer decimals
+// for larger values.
+int tss_format_value(char *buf, size_t size, float v) {
+  if (v < 1.0) return snprintf(buf, size, "%.3f", v);
+  if (v < 10.0) return snprintf(buf, size, "%.2f", v);
+  return snprintf(buf, size, "%.1f", v);
+}
+
 // Peak::print with the data columns accumulated by Peak::addData.
 void tss_print_peaks(FILE *fp, const tss_result_t *res,
     const tss_params_t *par, const tagdir_t *td) {
   int local = par->local_fold > 0;
+  char vbuf[64];
   for (int i = 0; i < res->npeaks; i++) {
     const tss_peak_t *p = &res->peaks[i];
     const char *chr = td->chr[p->chr];
     char dir = p->strand == 1 ? '-' : '+';
-    if (p->v < 1.0) {
-      fprintf(fp, "%s-%d\t%s\t%d\t%d\t%c\t%.3f\t%.3f", chr, p->pid, chr,
-          p->start, p->end, dir, p->v, p->focus_ratio);
-    } else if (p->v < 10.0) {
-      fprintf(fp, "%s-%d\t%s\t%d\t%d\t%c\t%.2f\t%.3f", chr, p->pid, chr,
-          p->start, p->end, dir, p->v, p->focus_ratio);
-    } else {
-      fprintf(fp, "%s-%d\t%s\t%d\t%d\t%c\t%.1f\t%.3f", chr, p->pid, chr,
-          p->start, p->end, dir, p->v, p->focus_ratio);
-    }
+    tss_format_value(vbuf, sizeof(vbuf), p->v);
+    fprintf(fp, "%s-%d\t%s\t%d\t%d\t%c\t%s\t%.3f", chr, p->pid, chr,
+        p->start, p->end, dir, vbuf, p->focus_ratio);
     fprintf(fp, "\t%f", p->score);
     if (local) fprintf(fp, "\t%.2lf\t%.2le", p->local_fold, p->local_pvalue);
     fprintf(fp, "\t%lf\t%lf\n", p->dispersion, p->periodic);

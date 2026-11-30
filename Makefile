@@ -48,8 +48,11 @@ src/%.o: src/%.c $(headers)
 csrnatss: $(objects)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(objects) -o $@ $(LDLIBS)
 
+# run.sh compares `findpeaks` with HOMER's findPeaks, run_call.sh compares
+# `call` with findcsRNATSS.pl. Both need HOMER on the PATH.
 test: csrnatss
 	bash $(TESTDIR)/run.sh
+	bash $(TESTDIR)/run_call.sh
 
 clean:
 	-rm -f ./src/*.o ./csrnatss
