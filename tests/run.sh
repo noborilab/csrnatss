@@ -18,7 +18,8 @@
 # libraries are optional: set the variables above, or put them in
 # tests/local.env (see local.env.example). The gzip set holds gzipped copies of
 # a few directories (one of them with a multi-member file), compared with HOMER
-# on the uncompressed originals.
+# on the uncompressed originals. csrnatss runs with -cpu 1, 2, 4 and 8 in
+# turn, and the edge set includes a multi-chromosome case (make_multichr.sh).
 #   CSRNATSS_TEST_OUT      scratch directory for outputs (default tests/_out)
 #   CSRNATSS_TEST_JOBS     parallel jobs (default: number of CPUs)
 #   CSRNATSS_TEST_SETS     sets to run (default "updated bam2td synthetic edge
@@ -125,6 +126,7 @@ EDGE="$OUT/edge"
 rm -rf "$EDGE"
 mkdir -p "$EDGE"
 tar -xzf "$SCRIPT_DIR/data/edge.tar.gz" -C "$EDGE"
+bash "$SCRIPT_DIR/make_multichr.sh" "$EDGE"
 
 add_set updated "$UPDATED" $LIBS
 add_set bam2td "$B2TD" $LIBS
@@ -133,7 +135,8 @@ if [ -d "$SYNTH" ]; then
 else
   add_set synthetic "$SYNTH"
 fi
-add_set edge "$EDGE" unsorted pairedend fractional chrnames longreads nogsize
+add_set edge "$EDGE" unsorted pairedend fractional chrnames longreads nogsize \
+  multi_cs multi_in
 
 # gzip: csrnatss reads <chr>.tags.tsv.gz, HOMER reads the plain original.
 gzip_copy() {  # gzip_copy <source dir> <dest dir> [multi]
@@ -172,7 +175,9 @@ echo "Running $NJOBS comparisons with $JOBS parallel jobs"
 
 export CSRNATSS FINDPEAKS OUT RESULTS JOBLIST
 run_one() {  # run_one <line number in JOBLIST>
-  local job label td args id ref new
+  local job label td args id ref new cpu
+  # csrnatss runs with 1, 2, 4 or 8 threads in turn (HOMER has no -cpu).
+  cpu=$(( 1 << ($1 % 4) ))
   job=$(sed -n "$1p" "$JOBLIST")
   set -- "$job"
   local reftd skip='^# cmd = '
@@ -193,7 +198,7 @@ run_one() {  # run_one <line number in JOBLIST>
   # shellcheck disable=SC2086
   "$FINDPEAKS" "$reftd" -style tss $args > "$ref" 2> "$ref.log"
   # shellcheck disable=SC2086
-  "$CSRNATSS" findpeaks "$td" -style tss -homerCompat $args > "$new" 2> "$new.log"
+  "$CSRNATSS" findpeaks "$td" -style tss -homerCompat -cpu $cpu $args > "$new" 2> "$new.log"
   local rc=$?
   # Only the "# cmd =" line may differ (it names the program).
   if [ $rc -eq 0 ] && cmp -s <(grep -v "$skip" "$ref") <(grep -v "$skip" "$new"); then

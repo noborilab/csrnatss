@@ -4,7 +4,8 @@
 # behaviour under -homerCompat and the fixed one by default; and default
 # output is checked to be deterministic, independent of the order of tag
 # records and GTF lines, and independent of the C library's qsort() (by
-# building csrnatss with a different sort, altsort.c).
+# building csrnatss with a different sort, altsort.c) and of the number of
+# threads (-cpu), also on a multi-chromosome case (make_multichr.sh).
 #
 #   CSRNATSS_TEST_OUT   scratch directory (default tests/_out)
 #   CC                  compiler for the alternative-sort build (default cc)
@@ -206,7 +207,7 @@ for src in "$SCRIPT_DIR"/../src/*.c; do
     -Dqsort=csr_alt_qsort -c "$src" -o "$OUT/altobj/$(basename "$src" .c).o" || ok=0
 done
 $CC -O2 -c "$SCRIPT_DIR/altsort.c" -o "$OUT/altobj/altsort.o" || ok=0
-$CC "$OUT/altobj"/*.o -o "$ALT" -lz -lm || ok=0
+$CC "$OUT/altobj"/*.o -o "$ALT" -lz -lm -lpthread || ok=0
 check "the alternative-sort build compiles" test $ok = 1
 run_syn "$OUT/alt" "$SYN/condA_csrna1" "$SYN/condA_input1" "$DATA/annotation.gtf" "$ALT"
 check "call gives the same output with the other sort" same "$OUT/det1" "$OUT/alt"
@@ -215,16 +216,59 @@ tar -xzf "$DATA/edge.tar.gz" -C "$OUT/edge"
 for d in "$OUT"/edge/*/; do
   name=$(basename "$d")
   [ -f "$d/tagInfo.txt" ] || continue
-  for b in "$CSRNATSS" "$ALT"; do
-    "$b" findpeaks "$d" -size 100 -L 2 -ntagThreshold 3 -minDist 50 2> /dev/null |
-      grep -v '^# cmd' > "$OUT/edge/$name.$(basename "$b").txt"
-  done
+  "$CSRNATSS" findpeaks "$d" -size 100 -L 2 -ntagThreshold 3 -minDist 50 2> /dev/null |
+    grep -v '^# cmd' > "$OUT/edge/$name.a.txt"
+  "$ALT" findpeaks "$d" -size 100 -L 2 -ntagThreshold 3 -minDist 50 2> /dev/null |
+    grep -v '^# cmd' > "$OUT/edge/$name.b.txt"
   check "findpeaks on $name gives the same output with the other sort" \
-    cmp -s "$OUT/edge/$name.csrnatss.txt" "$OUT/edge/$name.csrnatss_altsort.txt"
+    cmp -s "$OUT/edge/$name.a.txt" "$OUT/edge/$name.b.txt"
 done
 "$CSRNATSS" findpeaks "$F/ties/cs" -size 100 -tagThreshold 3 -L 0 2> /dev/null | grep -v '^# cmd' > "$OUT/ties.a"
 "$ALT" findpeaks "$F/ties/cs" -size 100 -tagThreshold 3 -L 0 2> /dev/null | grep -v '^# cmd' > "$OUT/ties.b"
 check "the tie case gives the same peak with the other sort" cmp -s "$OUT/ties.a" "$OUT/ties.b"
+
+echo
+echo "Threads (-cpu 1, 2, 4 and 8 give the same files):"
+bash "$SCRIPT_DIR/make_multichr.sh" "$OUT/multi"
+M="$OUT/multi"
+threads_call() {  # threads_call <name> <cs> <in|-> <genome> [args]: call in both modes
+  local name=$1 cs=$2 in=$3 genome=$4 m c d iopt=""; shift 4
+  [ "$in" != - ] && iopt="-i $in"
+  for m in default compat; do
+    for c in 1 2 4 8; do
+      d="$OUT/threads/$name.$m.$c"
+      mkdir -p "$d"
+      # shellcheck disable=SC2086
+      (cd "$d" && "$CSRNATSS" call "$cs" $iopt -o out -genome "$genome" $P0 "$@" -cpu $c \
+        $([ $m = compat ] && echo -homerCompat) > /dev/null 2>&1)
+    done
+    check "call on $name ($m)" bash -c "for c in 2 4 8; do
+      [ \"\$(cd '$OUT/threads/$name.$m.1' && ls out.*)\" = \"\$(cd '$OUT/threads/$name.$m.'\$c && ls out.*)\" ] || exit 1
+      for f in \$(cd '$OUT/threads/$name.$m.1' && ls out.*); do
+        cmp -s <(grep -v '^cmd = ' '$OUT/threads/$name.$m.1/'\$f) \
+               <(grep -v '^cmd = ' '$OUT/threads/$name.$m.'\$c/\$f) || exit 1
+      done
+    done"
+  done
+}
+threads_call synthetic "$SYN/condA_csrna1" "$SYN/condA_input1" "$DATA/genome.fa" -gtf "$DATA/annotation.gtf"
+threads_call multi "$M/multi_cs" "$M/multi_in" "$M/multi_genome.fa" -gtf "$M/multi_genes.gtf"
+threads_call multi.nogtf "$M/multi_cs" "$M/multi_in" "$M/multi_genome.fa"
+threads_call multi.noinput "$M/multi_cs" - none -gtf "$M/multi_genes.gtf"
+check "the multi-chromosome case has clusters on four chromosomes" \
+  test "$(tail -n +2 "$OUT/threads/multi.default.1/out.alltss.txt" | cut -f2 | sort -u | wc -l | tr -d ' ')" = 4
+for d in "$M/multi_cs" "$M/multi_in" "$OUT"/edge/chrnames "$OUT"/edge/fractional; do
+  for m in default compat; do
+    for c in 1 2 4 8; do
+      "$CSRNATSS" findpeaks "$d" -size 100 -L 2 -ntagThreshold 3 -cpu $c \
+        $([ $m = compat ] && echo -homerCompat) 2> /dev/null |
+        grep -v '^# cmd' > "$OUT/threads/fp.$(basename "$d").$m.$c.txt"
+    done
+    check "findpeaks on $(basename "$d") ($m)" bash -c "for c in 2 4 8; do
+      cmp -s '$OUT/threads/fp.$(basename "$d").$m.1.txt' '$OUT/threads/fp.$(basename "$d").$m.'\$c.txt || exit 1
+    done"
+  done
+done
 
 echo
 echo "$npass passed, $nfail failed"

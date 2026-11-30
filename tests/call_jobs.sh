@@ -114,6 +114,15 @@ if [ -d "$SYNTH2" ] && [ -f "$SGTF" ] && [ "$QUICK" != 1 ]; then
   done
   job synthgtf "$SYNTH2/condA_csrna1" "$SYNTH2/condA_input1" "$SFASTA" "$P0 -gtf $SGTF -fisherExact"
 fi
+# Several chromosomes, so that -cpu 3 in P0 runs threads (make_multichr.sh).
+M="$GEN/edge"
+if [ -d "$M/multi_cs" ] && [ "$QUICK" != 1 ]; then
+  job synthgtf "$M/multi_cs" "$M/multi_in" "$M/multi_genome.fa" "$P0 -gtf $M/multi_genes.gtf"
+  job synthgtf "$M/multi_cs" "$M/multi_in" none "$P1 -cpu 8 -gtf $M/multi_genes.gtf"
+  job synthgtf "$M/multi_cs" "-" "$M/multi_genome.fa" "$P0 -gtf $M/multi_genes.gtf"
+  job synthetic "$M/multi_cs" "$M/multi_in" "$M/multi_genome.fa" "$P0"
+  job synthetic "$M/multi_in" "-" "$M/multi_genome.fa" "$P1 -cpu 2"
+fi
 if [ -d "$SYNTH2" ]; then
   for p in "$P0" "$P1"; do
     job synthetic "$SYNTH2/condA_csrna1" "$SYNTH2/condA_input1" "$SFASTA" "$p"

@@ -77,6 +77,9 @@ if [ -n "$GTFSRC" ] && [ -f "$GTFSRC" ]; then
   fi
   export CSRNATSS_TEST_GTFDIR="$GTFDIR"
 fi
+# The multi-chromosome case, unless run.sh made it already
+GEN=${CSRNATSS_TEST_GEN:-"${CSRNATSS_TEST_OUT:-$SCRIPT_DIR/_out}"}
+[ -d "$GEN/edge/multi_cs" ] || bash "$SCRIPT_DIR/make_multichr.sh" "$GEN/edge"
 bash "$SCRIPT_DIR/call_jobs.sh" | awk -F'\t' -v sets=" $SETS " 'index(sets, " " $1 " ")' > "$JOBLIST"
 : > "$RESULTS"
 NJOBS=$(wc -l < "$JOBLIST" | tr -d ' ')
