@@ -24,6 +24,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
+#include <sys/time.h>
 #include "compat.h"
 #include "util.h"
 
@@ -66,4 +68,23 @@ void compat_set(int homer_compat) {
     if (!found) quit("Unknown fix in CSRNATSS_FIXES: %s", tok);
   }
   free(list);
+}
+
+// With CSRNATSS_DEBUG set, prints the elapsed time and peak resident size
+// at a milestone.
+void debug_mark(const char *what) {
+  static double t0 = -1;
+  if (getenv("CSRNATSS_DEBUG") == NULL) return;
+  struct timeval tv;
+  gettimeofday(&tv, NULL);
+  double t = tv.tv_sec + tv.tv_usec / 1e6;
+  if (t0 < 0) t0 = t;
+  struct rusage ru;
+  getrusage(RUSAGE_SELF, &ru);
+#ifdef __APPLE__
+  double mb = ru.ru_maxrss / 1048576.0;   // bytes
+#else
+  double mb = ru.ru_maxrss / 1024.0;      // kilobytes
+#endif
+  fprintf(stderr, "[debug] %-24s %8.2f s %8.1f MB\n", what, t - t0, mb);
 }

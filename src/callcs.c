@@ -326,7 +326,9 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   tagdir_t *td = tagdir_open(o.tagdir);
   tagdir_t *ti = have_input ? tagdir_open(o.inputdir) : NULL;
   tss_result_t res;
+  debug_mark("start");
   tss_cluster_run(&res, &tp, td);
+  debug_mark("clusters");
   int n = res.npeaks;
 
   // annotatePeaks.pl -size 150 counts -75..75 around the adjusted centre;
@@ -364,7 +366,9 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     in_counts[w] = xmalloc(sizeof(double) * (n ? n : 1));
   }
   quantify(td, &res, td, wins, 2, cs_counts);
+  debug_mark("csRNA counts");
   if (ti) quantify(ti, &res, td, wins, 2, in_counts);
+  debug_mark("input counts");
 
   char *cs_total = perl_tag_total(o.tagdir);
   char *in_total = ti ? perl_tag_total(o.inputdir) : NULL;
@@ -414,6 +418,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     ao.pc = pc;
     ao.prefix = o.prefix;
     annot_run(&ao, &res, td, &ann);
+    debug_mark("annotation");
   }
   // $inputThresh, printed as Perl prints the number or as the option string
   char thresh_str[64];
@@ -622,6 +627,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     // so annotatePeaks.pl's last bin is always zero; by default all 2001.
     int maxlen = fixed(FIX_SEQUENCE) ? FREQ_SIZE + 1 : FREQ_SIZE;
     seqfreq_histogram(ff, fasta, sr, m, -FREQ_SIZE / 2, maxlen, acmd);
+    debug_mark("frequencies");
     close_out(ff, freq_path);
     free(acmd);
     free(freq_path);

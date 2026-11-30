@@ -31,16 +31,6 @@
 #include "perlish.h"
 #include "seqfreq.h"
 #include "util.h"
-#include <sys/resource.h>
-
-// Set CSRNATSS_DEBUG_MEM to print the peak RSS (assumes macOS bytes; Linux
-// reports kilobytes).
-static void mem_mark(const char *what) {
-  if (getenv("CSRNATSS_DEBUG_MEM") == NULL) return;
-  struct rusage ru;
-  getrusage(RUSAGE_SELF, &ru);
-  fprintf(stderr, "[mem] %-24s %.1f MB\n", what, ru.ru_maxrss / 1048576.0);
-}
 
 // Fixed values in findcsRNATSS.pl
 #define GTF_TSS_SIZE       "400"   // $gtfTssSize
@@ -494,9 +484,9 @@ static void parse_gtf(const char *path, gtfdata_t *out) {
   free(attbuf);
   free(attbuf2);
   fclose(fp);
-  mem_mark("gtf read");
+  debug_mark("gtf read");
   build_gene_table(out);
-  mem_mark("gene table");
+  debug_mark("gene table");
   if (ngl > 1) qsort(gl, ngl, sizeof(gtfline_t), cmp_gtfline);
 
   // parseGTF.pl's main loop: a transcript ID reappearing in a new block
@@ -554,7 +544,7 @@ static void parse_gtf(const char *path, gtfdata_t *out) {
   }
   free(curr);
 
-  mem_mark("transcripts");
+  debug_mark("transcripts");
   // @geneKeys
   genekey_t *keys = xmalloc(sizeof(genekey_t) * (genes.n ? genes.n : 1));
   int nk = 0;
@@ -1121,10 +1111,10 @@ void annot_run(const annot_opts_t *o, const tss_result_t *res,
         p->strand == 1 ? 1 : 0);
   }
 
-  mem_mark("start");
+  debug_mark("annotation start");
   gtfdata_t g;
   parse_gtf(o->gtf, &g);
-  mem_mark("parsed gtf");
+  debug_mark("parsed gtf");
 
   // findcsRNATSS.pl lines 378-454
   regv_t gtftss, tmp, anti, single, firstex, other, tp, fp, diverg;
@@ -1269,7 +1259,7 @@ void annot_run(const annot_opts_t *o, const tss_result_t *res,
     }
   }
 
-  mem_mark("annotation cobound");
+  debug_mark("annotation cobound");
   // Closest TSS, from annotatePeaks.pl -gtf via annotateRelativePosition.pl
   {
     int nt = g.tss.n;
@@ -1353,7 +1343,7 @@ void annot_run(const annot_opts_t *o, const tss_result_t *res,
     regv_t tpc, fpc, fm;
     center_regions(&tp, o->cs, &tpc);
     center_regions(&fp, o->cs, &fpc);
-    mem_mark("centered");
+    debug_mark("centered");
     regv_free(&tp);
     regv_free(&fp);
     adjopts_t am = adj_given();
@@ -1407,10 +1397,10 @@ void annot_run(const annot_opts_t *o, const tss_result_t *res,
     regv_free(&uniq);
     double *ccs = xmalloc(sizeof(double) * (sized.n ? sized.n : 1));
     double *cin = xmalloc(sizeof(double) * (sized.n ? sized.n : 1));
-    mem_mark("fp cobound");
+    debug_mark("fp cobound");
     count_regions(&sized, o->cs, ccs);
     count_regions(&sized, o->in, cin);
-    mem_mark("counted");
+    debug_mark("counted");
     double cs_tot = perl_num(o->cs_total), in_tot = perl_num(o->in_total);
     double *tss = xmalloc(sizeof(double) * (sized.n ? sized.n : 1));
     double *ex = xmalloc(sizeof(double) * (sized.n ? sized.n : 1));

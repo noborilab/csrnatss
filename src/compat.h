@@ -59,6 +59,9 @@ static inline int fixed(unsigned int fix) {
   return (csr_fixes & fix) != 0;
 }
 
+// Timing and memory milestones for development (CSRNATSS_DEBUG).
+void debug_mark(const char *what);
+
 // Applies -homerCompat (all fixes off) or CSRNATSS_FIXES.
 void compat_set(int homer_compat);
 
