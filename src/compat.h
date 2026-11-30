@@ -41,6 +41,9 @@ enum {
   FIX_NEGSTART = 1u << 3,
   // Sequences: count every position, N outside the chromosome, no CRs.
   FIX_SEQUENCE = 1u << 4,
+  // No Perl deaths: -pseudoCount must be positive, the report is complete
+  // (NA where undefined) when no cluster is valid.
+  FIX_REPORT = 1u << 5,
   FIX_ALL = ~0u
 };
 

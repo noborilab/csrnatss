@@ -368,6 +368,10 @@ static int extract_all(const char *fasta, seq_region_t *regions, int n,
 // reads back and prints as "%.15g"; going through the text keeps the digits.
 static void print_value(FILE *out, double v, int empty) {
   char tmp[64];
+  if (empty && fixed(FIX_REPORT)) {
+    fprintf(out, "\tNA");
+    return;
+  }
   if (empty) {
     snprintf(tmp, sizeof(tmp), "0.0");
   } else {
@@ -469,7 +473,7 @@ int seqfreq_histogram(FILE *out, const char *fasta, seq_region_t *regions,
     "TA", "TC", "TG", "TT"};
   // With no sequence homerTools freq crashes before writing anything, so
   // annotatePeaks.pl prints positions only.
-  int have = rc == 0 && nf.nseq > 0;
+  int have = rc == 0 && (nf.nseq > 0 || fixed(FIX_REPORT));
   fprintf(out, "Distance from Center (cmd=%s)", cmd);
   if (have) {
     for (int j = 0; j < 24; j++) fprintf(out, "\t%s frequency", names[j]);
@@ -494,7 +498,7 @@ int seqfreq_histogram(FILE *out, const char *fasta, seq_region_t *regions,
         print_value(out, de ? 0 : (d[5] + d[7] + d[13] + d[15]) / t, de);
         for (int j = 0; j < 16; j++) print_value(out, de ? 0 : d[j] / t, de);
       } else {
-        for (int j = 0; j < 24; j++) fprintf(out, "\t0");
+        for (int j = 0; j < 24; j++) fprintf(out, fixed(FIX_REPORT) ? "\tNA" : "\t0");
       }
     }
     fprintf(out, "\n");

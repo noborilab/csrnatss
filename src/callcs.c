@@ -203,6 +203,16 @@ static double run_number(const char *cmd) {
   return (double)(h >> 11) / 9007199254740992.0;
 }
 
+// A percentage of the valid clusters, or NA when there are none.
+static const char *percent(char *buf, int v, int n) {
+  if (n == 0) {
+    snprintf(buf, 32, "NA");
+  } else {
+    snprintf(buf, 32, "%.2lf%%", (double)v / n * 100);
+  }
+  return buf;
+}
+
 int cmd_call(int argc, char **argv, const char *cmd) {
   if (argc < 2 || strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0) {
     usage_call(argc < 2 ? stderr : stdout);
@@ -362,6 +372,11 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   double in_tot = in_total ? perl_num(in_total) : 0;
 
   double pc = perl_num(o.pseudo);
+  // With zero counts and no pseudo count the log2 ratio is undefined, and
+  // findcsRNATSS.pl dies dividing by zero.
+  if (fixed(FIX_REPORT) && !(pc > 0)) {
+    quit("-pseudoCount must be greater than 0 (got %s)", o.pseudo);
+  }
   double bi_thresh = perl_num(o.bi);
 
   row_t *rows = xcalloc(n ? n : 1, sizeof(row_t));
@@ -527,20 +542,22 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   fprintf(fs, "\ttotal over input\t%d\n", noverinput);
   fprintf(fs, "\ttotal over rna  \t%d\n", noverrna);
   fprintf(fs, "\ttotal over both \t%d\n", noverboth);
-  if (ntss == 0) {
+  if (ntss == 0 && !fixed(FIX_REPORT)) {
     // Perl dies dividing by ntss in the next line.
     close_out(fs, stats_path);
     fprintf(stderr, "Illegal division by zero at %s line 1162.\n", SCRIPT);
     return PERL_DIE_PLAIN;
   }
-  fprintf(fs, "\nFraction Promoter-Distal TSS clusters: %.2lf%%\n", (double)ndistal / ntss * 100);
-  fprintf(fs, "Fraction of stable transcript TSS clusters: %.2lf%%\n", 0.0 / ntss * 100);
-  fprintf(fs, "Fraction of bidirectional TSS clusters: %.2lf%%\n", (double)nbi / ntss * 100);
+  // Percentages of the valid clusters; NA when there are none.
+  char pct[32];
+  fprintf(fs, "\nFraction Promoter-Distal TSS clusters: %s\n", percent(pct, ndistal, ntss));
+  fprintf(fs, "Fraction of stable transcript TSS clusters: %s\n", percent(pct, 0, ntss));
+  fprintf(fs, "Fraction of bidirectional TSS clusters: %s\n", percent(pct, nbi, ntss));
   fprintf(fs, "Regulatory Element Configurations of each TSS cluster:\n");
   const char *codes[] = {"SS", "SU", "S", "US", "UU", "U"};
   for (int k = 0; k < 6; k++) {
     int v = k == 4 ? ncodes_uu : k == 5 ? ncodes_u : 0;
-    fprintf(fs, "\t%s: %d (%.2lf%%)\n", codes[k], v, (double)v / ntss * 100);
+    fprintf(fs, "\t%s: %d (%s)\n", codes[k], v, percent(pct, v, ntss));
   }
   char nb[64];
   fprintf(fs, "\nvs. Input (-i):\n");
