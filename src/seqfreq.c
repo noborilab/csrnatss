@@ -145,10 +145,20 @@ static void sbuf_reserve(sbuf_t *b, long n) {
   b->cap = cap;
 }
 
-static void emit(nucfreq_t *nf, sbuf_t *b2, const seq_region_t *r) {
+typedef struct {
+  void (*fn)(void *data, const seq_region_t *r, const char *seq);
+  void *data;
+} sink_t;
+
+static void emit(sink_t *sink, sbuf_t *b2, const seq_region_t *r) {
   clean_up_seq(b2->s);
   if (r->strand == 1) revopp(b2->s);
-  nucfreq_add(nf, b2->s);
+  sink->fn(sink->data, r, b2->s);
+}
+
+static void add_to_freq(void *data, const seq_region_t *r, const char *seq) {
+  (void)r;
+  nucfreq_add((nucfreq_t *)data, seq);
 }
 
 // The sequence assembled for one region. HOMER pads a region starting
@@ -197,7 +207,7 @@ static void header_name(char *buffer, char *dest) {
   strcpy(dest, buffer + 1);
 }
 
-static void chr_extract(FILE *fpin, seq_region_t **peaks, int n, nucfreq_t *nf,
+static void chr_extract(FILE *fpin, seq_region_t **peaks, int n, sink_t *nf,
     sbuf_t *b1, sbuf_t *b2, char *buffer, char *cur_chr) {
   if (n < 1) return;
   const char *chr = peaks[0]->chr;
@@ -313,7 +323,7 @@ static int cmp_region(const void *a, const void *b) {
 // visited in file order, and a chromosome's regions are extracted when its
 // header is first seen (again if the same name reappears later).
 static int extract_all(const char *fasta, seq_region_t *regions, int n,
-    nucfreq_t *nf) {
+    sink_t *nf) {
   FILE *fp = fopen(fasta, "r");
   if (fp == NULL) {
     warn("Could not open sequence file: %s", fasta);
@@ -386,7 +396,8 @@ int seqfreq_histogram(FILE *out, const char *fasta, seq_region_t *regions,
   nf.difreq = xcalloc(maxlen, sizeof(*nf.difreq));
   nf.totals = xcalloc(maxlen, sizeof(double));
   nf.ditotals = xcalloc(maxlen, sizeof(double));
-  int rc = extract_all(fasta, regions, n, &nf);
+  sink_t sink = {add_to_freq, &nf};
+  int rc = extract_all(fasta, regions, n, &sink);
 
   static const char *names[] = {"A", "C", "G", "T", "A/T", "C/G", "A/G", "C/T",
     "AA", "AC", "AG", "AT", "CA", "CC", "CG", "CT", "GA", "GC", "GG", "GT",
@@ -429,4 +440,10 @@ int seqfreq_histogram(FILE *out, const char *fasta, seq_region_t *regions,
   free(nf.totals);
   free(nf.ditotals);
   return rc;
+}
+
+int seqfreq_extract(const char *fasta, seq_region_t *regions, int n,
+    void (*fn)(void *data, const seq_region_t *r, const char *seq), void *data) {
+  sink_t sink = {fn, data};
+  return extract_all(fasta, regions, n, &sink);
 }

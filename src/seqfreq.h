@@ -38,6 +38,7 @@ typedef struct seq_region_s {
   const char *chr;
   int start, end;   // 1-based inclusive, may extend past the chromosome
   char strand;      // 0 = +, 1 = -
+  int id;           // caller's index, passed back by seqfreq_extract
 } seq_region_t;
 
 // Extracts every region from the FASTA file and writes the histogram with
@@ -47,5 +48,10 @@ typedef struct seq_region_s {
 // shown in the header. Returns 0 on success.
 int seqfreq_histogram(FILE *out, const char *fasta, seq_region_t *regions,
     int n, int offset, int maxlen, const char *cmd);
+
+// `homerTools extract <regions> <fasta>`: calls fn for every sequence in
+// the order homerTools writes them (FASTA order, then position).
+int seqfreq_extract(const char *fasta, seq_region_t *regions, int n,
+    void (*fn)(void *data, const seq_region_t *r, const char *seq), void *data);
 
 #endif

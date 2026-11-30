@@ -6,17 +6,17 @@ site (TSS) caller for capped small RNA sequencing (csRNA-seq) that ships with
 output identical to HOMER's, row for row and byte for byte, without needing a
 HOMER installation, Perl, or HOMER's helper programs at run time.
 
-The port is being written in stages. This version (0.2.0) has two commands:
+The port is being written in stages. This version (0.3.0) has two commands:
 
-- `csrnatss call` runs the whole of `findcsRNATSS.pl` for analyses without
-  gene annotation (no `-gtf`, and `-genome` omitted, `none` or a FASTA file),
-  with or without an input library, and writes the same `tss.txt`,
-  `alltss.txt`, `stats.txt` and `tss.txt.freq.tsv` files.
+- `csrnatss call` runs the whole of `findcsRNATSS.pl` with `-genome` omitted,
+  `none` or a FASTA file, with or without gene annotation (`-gtf`) and with or
+  without an input library, and writes the same `tss.txt`, `alltss.txt`,
+  `stats.txt`, `inputDistribution.txt` and `tss.txt.freq.tsv` files.
 - `csrnatss findpeaks` reproduces the clustering step that `findcsRNATSS.pl`
   delegates to HOMER's `findPeaks <dir> -style tss`.
 
-GTF-based threshold selection, HOMER's preconfigured genomes and RNA-seq
-(`-rna`) will follow in later stages.
+HOMER's preconfigured genomes (such as `tair10`), RNA-seq (`-rna`) and
+`-metagene` are not supported.
 
 csrnatss is derived from HOMER's source code and, like HOMER, is free software
 under the GNU General Public License version 3 or later (see `LICENSE` and
@@ -73,16 +73,32 @@ On this path the script
    frequencies for 2 kb around the valid clusters to
    `<prefix>.tss.txt.freq.tsv` (`annotatePeaks.pl -size 2000 -hist 1 -di`).
 
-The columns that depend on gene annotation or RNA-seq hold HOMER's
-placeholder values on this path (`annotation` is `other`, the RNA columns are
-`na`, the closest-TSS distance is `NA` so every cluster is "distal", and every
-cluster is "unstable"), exactly as `findcsRNATSS.pl` writes them. Options that
-only matter with annotation or RNA-seq (`-includeSingleExons`, `-metagene`,
-`-minDistDiff`, `-maxInputLog2Fold`, `-maxRNALog2Fold`, `-stableThreshold`,
-`-senseRegion`, `-rnaRegion`, `-fisherExact`, `-noFilterRNA`, `-rnaseqStrand`)
-are accepted and have the same (lack of) effect as in HOMER, and `-cpu` is
-accepted and ignored. `-gtf`, `-rna`, HOMER genome names and FASTA
-directories are rejected for now.
+Without `-gtf`, the columns that depend on gene annotation or RNA-seq hold
+HOMER's placeholder values (`annotation` is `other`, the RNA columns are `na`,
+the closest-TSS distance is `NA` so every cluster is "distal", and every
+cluster is "unstable"), exactly as `findcsRNATSS.pl` writes them, and the
+input threshold is `-defaultLog2Fold`.
+
+With `-gtf <file>` (an uncompressed GTF, as HOMER cannot read gzip), csrnatss
+also runs the script's annotation block. It derives annotated TSS, first,
+other and single exon regions from the GTF as `parseGTF.pl` does, annotates
+each cluster against them with `mergePeaks`, measures the distance to the
+closest annotated TSS, and learns the input threshold: true positives are
+regions around annotated TSSs (first exons, plus single exons with
+`-includeSingleExons`), false positives are downstream exons (plus single
+exons with `-includeSingleExons`) away from true positives and from
+antisense clusters, and the threshold is the log2 ratio with the largest
+difference between the two cumulative distributions (or the smallest
+hypergeometric p-value with `-fisherExact`), written to
+`<prefix>.inputDistribution.txt`. If either set is empty it falls back to
+`-defaultLog2Fold`, as HOMER does.
+
+Options that only matter with RNA-seq (`-minDistDiff`, `-maxRNALog2Fold`,
+`-stableThreshold`, `-senseRegion`, `-rnaRegion`, `-noFilterRNA`,
+`-rnaseqStrand`) are accepted and have the same (lack of) effect as in HOMER,
+`-includeSingleExons`, `-fisherExact` and `-maxInputLog2Fold` only matter with
+`-gtf`, and `-cpu` is accepted and ignored. `-rna`, `-metagene` with `-gtf`,
+HOMER genome names and FASTA directories are rejected.
 
 ### csrnatss findpeaks
 
@@ -124,7 +140,18 @@ HOMER does.
 For `call`, the files have the same rows and columns as `findcsRNATSS.pl`'s,
 byte for byte, but the rows of `tss.txt` and `alltss.txt` come in a different
 order: HOMER writes them in Perl's hash order, which changes from run to run,
-while csrnatss uses the order of the findPeaks output. `stats.txt` differs
+while csrnatss uses the order of the findPeaks output. With `-gtf`, five
+descriptive columns are the exception: "Closest TSS Symbol", "distance",
+"transcript", "gene" and "type" name the nearest annotated TSS, and when
+several transcripts (or genes) share that position, or lie at the same
+distance, HOMER picks one in Perl hash order, which differs between runs.
+csrnatss picks one deterministically (the closest TSS before the cluster
+wins a tie with one after it, as in HOMER, and among TSSs at the same
+position the one with the smallest ID is used before the cluster and the
+largest after), so these columns can differ from a given HOMER run where
+HOMER itself is not reproducible. Only the distance feeds anything else (the
+promoter-distal call and its statistic), and only through its absolute
+value, which is the same for every tied choice. `stats.txt` differs
 only in the `cmd =` line and in the "Random number used" line, where HOMER
 reports the random number behind its temporary file names; csrnatss uses no
 temporary files and prints a number derived from its command line, so that
@@ -200,6 +227,34 @@ programs that `findcsRNATSS.pl` runs, and were reproduced the same way:
   lacks the libraries' chromosomes), `homerTools freq` crashes and the file
   has positions only; csrnatss writes the same.
 
+With `-gtf`, the details that decide the result are reproduced as well:
+
+- **`parseGTF.pl`** uses only `exon` features, sorts them by chromosome, gene
+  ID, transcript ID and coordinates, takes each transcript's TSS from its
+  exon span, renames a transcript ID that reappears elsewhere to
+  `<id>-HOMER<n>`, and numbers exons 5' to 3' as "exon (<id>, exon N of n)".
+  The script then splits the exons with `egrep` on those names.
+- **`mergePeaks -cobound 1 -d 400`** resizes every region to 400 bp around
+  its midpoint without re-sorting, and then tests literal overlaps, because
+  `getCoBoundPeaks` always passes a distance of -1 to
+  `getOverlappingPeaks`. Its scan assumes the arrays are sorted by start and
+  skips regions for good with a 1 bp margin, so after resizing it misses
+  some overlaps; those false positives then stay in the threshold set, and
+  csrnatss misses the same ones. The first name in each overlap list comes
+  from a `qsort` in `PeakMapping::calculateCoverage`, which decides the "gene
+  associated with annotation" and the splice donor columns.
+- **`getPeakTags -center`** keeps each region's length, leaves regions
+  without reads where they are, and prints them in `PeakLibrary::print`
+  order (HOMER's hash table order, then position), which later steps depend
+  on.
+- **Comparisons with the threshold** use the computed number, not its
+  printed form: a cluster whose ratio equals the threshold is not valid.
+- **The descriptive gene columns** follow `annotatePeaks.pl`'s use of
+  `parseGTF.pl anntable`, including a bug that replaces a gene's record
+  when an accession (such as Araport11's `-Protein` IDs) differs from the
+  gene ID, which is why the type can be empty or `NA`; HOMER applies it in
+  hash order and csrnatss in file order.
+
 ### Compressed tag directories
 
 Unlike HOMER, csrnatss also reads tag directories whose chromosome files are
@@ -221,11 +276,12 @@ since they only differ in fields that do not matter here.
 
 ### Not supported (yet)
 
-- In `call`: gene annotation (`-gtf`, HOMER genome names, and with them the
-  annotation-based input threshold and `inputDistribution.txt`), RNA-seq
-  (`-rna`), and FASTA genomes given as a directory. A FASTA path ending in
-  `r` is refused, because `annotatePeaks.pl` reads a trailing `r` as its
-  request for a masked genome and then fails.
+- In `call`: HOMER genome names, RNA-seq (`-rna`), `-metagene` with `-gtf`
+  (`makeMetaGeneProfile.pl`), gzip-compressed GTFs (HOMER reads them as
+  plain text and finds nothing; csrnatss stops with an error), and FASTA
+  genomes given as a directory. A FASTA path ending in `r` is refused,
+  because `annotatePeaks.pl` reads a trailing `r` as its request for a
+  masked genome and then fails.
 - In `findpeaks`: HOMER's FDR and Poisson threshold modes (`-fdr`, `-poisson`,
   or no threshold option), input directories (`-i`), clonal filtering (`-C`)
   and the other peak styles.

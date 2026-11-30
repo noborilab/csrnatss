@@ -18,6 +18,13 @@ P1="-size 150 -ntagThreshold 5 -pseudoCount 0.5 -defaultLog2Fold 2 -L 2"
 P2="-size 100 -ntagThreshold 3 -pseudoCount 2 -defaultLog2Fold 0.5 -L 4 -minDist 50"
 P3="-size 100 -ntagThreshold 3 -pseudoCount 1.0 -defaultLog2Fold 1.5 -L 2 -antisenseRegion -300,50 -biThreshold 5 -dist 100 -fisherExact -noFilterRNA"
 
+# Annotation (-gtf) inputs, prepared by run_call.sh: the Araport11 GTF, a
+# chromosome 5 subset (small enough for HOMER's -fisherExact) and a GTF of
+# single-exon transcripts only (no first exons, so no true positives).
+GTFDIR=${CSRNATSS_TEST_GTFDIR:-}
+EFASTA=${CSRNATSS_TEST_ENS_FASTA:-"$HOME/arabidopsis/ens/genome.fa"}
+SGTF=${CSRNATSS_TEST_SYNTH_GTF:-"$PIPELINE/tests/data/annotation.gtf"}
+
 # job <label> <csRNA> <input|-> <genome> <args> [HOMER csRNA] [HOMER input]
 # The optional last two name the directories HOMER reads instead (the
 # uncompressed originals of gzipped copies).
@@ -67,6 +74,45 @@ if [ -n "$B2TD" ] && [ -d "$B2TD" ] && [ "$QUICK" != 1 ]; then
     job bam2td "$B2TD/$cs" "$B2TD/$in" "$FASTA" "$P0"
   done
   job bam2td "$B2TD/DS_csrna2" "-" none "$P0"
+fi
+# Annotation path.
+if [ -n "$GTFDIR" ] && [ -f "$GTFDIR/araport11.gtf" ] && [ -d "$UPDATED" ]; then
+  G="-gtf $GTFDIR/araport11.gtf"
+  for pair in $PAIRS; do
+    cs=${pair%%:*}; in=${pair#*:}
+    job gtf "$UPDATED/$cs" "$UPDATED/$in" "$EFASTA" "$P0 $G"
+    [ "$QUICK" = 1 ] && break
+    [ -n "$B2TD" ] && [ -d "$B2TD/$cs" ] && job gtf "$B2TD/$cs" "$B2TD/$in" "$EFASTA" "$P0 $G"
+  done
+  if [ "$QUICK" != 1 ]; then
+    job gtf "$UPDATED/DS_csrna1" "$UPDATED/DS_input1" none "$P0 $G"
+    job gtf "$UPDATED/hen2_csrna2" "$UPDATED/hen2_input2" none "$P0 $G"
+    job gtf "$UPDATED/DS_csrna2" "-" "$EFASTA" "$P0 $G"
+    job gtf "$UPDATED/hen2_csrna1" "-" none "$P0 $G"
+    job gtf "$UPDATED/DS_csrna2" "$UPDATED/DS_input2" "$EFASTA" \
+      "-size 100 -ntagThreshold 3 -pseudoCount 1.0 -defaultLog2Fold 1 -L 2 $G"
+    job gtf "$UPDATED/hen2_csrna1" "$UPDATED/hen2_input1" "$EFASTA" "$P1 $G"
+    job gtf "$UPDATED/hen2_csrna2" "$UPDATED/hen2_input2" none "$P2 $G -includeSingleExons"
+    job gtf "$UPDATED/DS_csrna1" "$UPDATED/DS_input1" none "$P0 $G -maxInputLog2Fold 0.2 -dist 1000"
+    if [ -f "$GTFDIR/chr5sub.gtf" ]; then
+      job gtf "$UPDATED/DS_csrna2" "$UPDATED/DS_input2" "$EFASTA" "$P0 -gtf $GTFDIR/chr5sub.gtf -fisherExact"
+      job gtf "$UPDATED/hen2_csrna2" "$UPDATED/hen2_input2" none "$P0 -gtf $GTFDIR/chr5sub.gtf"
+    fi
+    [ -f "$GTFDIR/single.gtf" ] && job gtf "$UPDATED/DS_csrna1" "$UPDATED/DS_input1" none "$P0 -gtf $GTFDIR/single.gtf"
+    [ -f "$GTFDIR/single.gtf" ] && job gtf "$UPDATED/DS_csrna1" "$UPDATED/DS_input1" none \
+      "-size 100 -ntagThreshold 3 -L 2 -gtf $GTFDIR/single.gtf"
+    # A GTF whose chromosomes match nothing.
+    [ -f "$SGTF" ] && job gtf "$UPDATED/DS_csrna2" "$UPDATED/DS_input2" "$EFASTA" "$P0 -gtf $SGTF"
+  fi
+fi
+if [ -d "$SYNTH2" ] && [ -f "$SGTF" ] && [ "$QUICK" != 1 ]; then
+  for p in "$P0" "$P1"; do
+    job synthgtf "$SYNTH2/condA_csrna1" "$SYNTH2/condA_input1" "$SFASTA" "$p -gtf $SGTF"
+    job synthgtf "$SYNTH2/condA_csrna2" "$SYNTH2/condA_input2" none "$p -gtf $SGTF"
+    job synthgtf "$SYNTH2/condB_csrna1" "-" "$SFASTA" "$p -gtf $SGTF"
+    job synthgtf "$SYNTH2/condA_input1" "$SYNTH2/condA_input2" "$SFASTA" "$p -gtf $SGTF"
+  done
+  job synthgtf "$SYNTH2/condA_csrna1" "$SYNTH2/condA_input1" "$SFASTA" "$P0 -gtf $SGTF -fisherExact"
 fi
 if [ -d "$SYNTH2" ]; then
   for p in "$P0" "$P1"; do

@@ -1,12 +1,17 @@
 #!/bin/bash
-# Compare `csrnatss call` with HOMER's findcsRNATSS.pl (no annotation) on the
-# jobs listed by call_jobs.sh. Each program runs in its own directory with
-# output prefix "out", and the comparison is, per file:
+# Compare `csrnatss call` with HOMER's findcsRNATSS.pl on the jobs listed by
+# call_jobs.sh. Each program runs in its own directory with output prefix
+# "out", and the comparison is, per file:
 #   out.tss.txt, out.alltss.txt   header line first, then rows sorted (HOMER
-#                                 writes them in Perl hash order)
+#                                 writes them in Perl hash order), all
+#                                 columns except 21-25, the closest-TSS names
+#                                 HOMER chooses in hash order among ties;
+#                                 those are counted separately (TIES lines
+#                                 in the results, also for HOMER vs HOMER)
 #   out.stats.txt                 identical apart from the "cmd =" and
 #                                 "Random number used" lines
-#   out.tss.txt.freq.tsv          identical
+#   out.tss.txt.freq.tsv,
+#   out.inputDistribution.txt     identical
 # plus the same set of out.* files and the same exit status. Run run.sh first
 # (or set CSRNATSS_TEST_GEN) for the jobs on generated edge-case and gzipped
 # tag directories.
@@ -16,7 +21,11 @@
 #   CSRNATSS_TEST_FASTA, CSRNATSS_TEST_SYNTH_FASTA   data (see call_jobs.sh)
 #   CSRNATSS_TEST_OUT    scratch directory (default tests/_out)
 #   CSRNATSS_TEST_JOBS   parallel jobs (default: half the CPUs, at least 1)
-#   CSRNATSS_TEST_SETS   labels to run (default "updated bam2td synthetic edge")
+#   CSRNATSS_TEST_SETS   labels to run (default "updated bam2td synthetic edge
+#                        gtf synthgtf")
+#   CSRNATSS_TEST_GTF    annotation for the gtf jobs (default: the Araport11
+#                        GTF under ~/arabidopsis/ens); CSRNATSS_TEST_ENS_FASTA
+#                        its genome, CSRNATSS_TEST_SYNTH_GTF the synthetic one
 #   CSRNATSS_TEST_QUICK=1  only the pipeline's parameters
 #   CSRNATSS_TEST_HOMER_TWICE=1  also run HOMER a second time and compare the
 #                        two HOMER runs with the same rules
@@ -45,7 +54,27 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 JOBLIST="$OUT/jobs.txt"
 RESULTS="$OUT/results.txt"
-SETS=${CSRNATSS_TEST_SETS:-"updated bam2td synthetic edge"}
+SETS=${CSRNATSS_TEST_SETS:-"updated bam2td synthetic edge gtf synthgtf"}
+
+# GTFs for the annotation jobs: the Araport11 annotation (decompressed, as
+# HOMER cannot read gzip), a chromosome 5 subset of it and its single-exon
+# transcripts.
+GTFSRC=${CSRNATSS_TEST_GTF:-"$HOME/arabidopsis/ens/Araport11_GTF_genes_transposons.20240710.gtf.gz"}
+GTFDIR="${CSRNATSS_TEST_OUT:-$SCRIPT_DIR/_out}/gtf"
+if [ -f "$GTFSRC" ]; then
+  mkdir -p "$GTFDIR"
+  if [ ! -s "$GTFDIR/araport11.gtf" ]; then
+    case "$GTFSRC" in
+      *.gz) gzip -cd "$GTFSRC" > "$GTFDIR/araport11.gtf" ;;
+      *) cp "$GTFSRC" "$GTFDIR/araport11.gtf" ;;
+    esac
+    awk -F'\t' '$1 == "5" && $4 < 3000000' "$GTFDIR/araport11.gtf" > "$GTFDIR/chr5sub.gtf"
+    awk -F'\t' 'NR == FNR { if ($3 == "exon" && match($9, /transcript_id "[^"]*"/)) n[substr($9, RSTART, RLENGTH)]++; next }
+      match($9, /transcript_id "[^"]*"/) && n[substr($9, RSTART, RLENGTH)] == 1' \
+      "$GTFDIR/araport11.gtf" "$GTFDIR/araport11.gtf" > "$GTFDIR/single.gtf"
+  fi
+  export CSRNATSS_TEST_GTFDIR="$GTFDIR"
+fi
 bash "$SCRIPT_DIR/call_jobs.sh" | awk -F'\t' -v sets=" $SETS " 'index(sets, " " $1 " ")' > "$JOBLIST"
 : > "$RESULTS"
 NJOBS=$(wc -l < "$JOBLIST" | tr -d ' ')
@@ -63,10 +92,12 @@ compare_dirs() {
   if [ "$fa" != "$fb" ]; then
     echo "files: [$fa] vs [$fb]"; bad=1
   fi
+  # Columns 21-25 name the closest annotated TSS, which HOMER picks in Perl
+  # hash order among ties; they are compared separately (see ties_report).
   for f in out.tss.txt out.alltss.txt; do
     [ -f "$a/$f" ] && [ -f "$b/$f" ] || continue
-    if ! cmp -s <(head -n 1 "$a/$f"; tail -n +2 "$a/$f" | LC_ALL=C sort) \
-                <(head -n 1 "$b/$f"; tail -n +2 "$b/$f" | LC_ALL=C sort); then
+    if ! cmp -s <(head -n 1 "$a/$f"; tail -n +2 "$a/$f" | cut -f1-20,26- | LC_ALL=C sort) \
+                <(head -n 1 "$b/$f"; tail -n +2 "$b/$f" | cut -f1-20,26- | LC_ALL=C sort); then
       echo "$f differs"; bad=1
     fi
   done
@@ -77,11 +108,24 @@ compare_dirs() {
       echo "$f differs"; bad=1
     fi
   fi
-  f=out.tss.txt.freq.tsv
-  if [ -f "$a/$f" ] && [ -f "$b/$f" ] && ! cmp -s "$a/$f" "$b/$f"; then
-    echo "$f differs"; bad=1
-  fi
+  for f in out.tss.txt.freq.tsv out.inputDistribution.txt; do
+    if [ -f "$a/$f" ] && [ -f "$b/$f" ] && ! cmp -s "$a/$f" "$b/$f"; then
+      echo "$f differs"; bad=1
+    fi
+  done
   return $bad
+}
+
+# ties_report <a> <b>: rows of out.alltss.txt whose closest-TSS columns
+# (21 symbol, 22 distance, 23-24 gene and transcript, 25 type) differ
+ties_report() {
+  local a=$1 b=$2
+  [ -f "$a/out.alltss.txt" ] && [ -f "$b/out.alltss.txt" ] || { echo "-"; return; }
+  join -t $'\t' <(tail -n +2 "$a/out.alltss.txt" | cut -f1,21-25 | LC_ALL=C sort) \
+                 <(tail -n +2 "$b/out.alltss.txt" | cut -f1,21-25 | LC_ALL=C sort) |
+    awk -F'\t' '{n++; for (c = 2; c <= 6; c++) if ($c != $(c + 5)) d[c]++}
+      END {printf "%d rows; differing: symbol %d, distance %d, gene %d, transcript %d, type %d",
+        n, d[2], d[3], d[4], d[5], d[6]}'
 }
 
 run_one() {  # run_one <job number>
@@ -112,7 +156,9 @@ run_one() {  # run_one <job number>
   desc="$label $(basename "$cs") $( [ "$in" != - ] && basename "$in" || echo no-input) $( [ "$genome" = none ] && echo none || echo fasta) $args"
   local diffs
   diffs=$(compare_dirs "$d/homer" "$d/csrnatss")
-  if [ $? -eq 0 ]; then
+  local ok=$?
+  printf 'TIES\t%s\t%s\tcsrnatss vs HOMER: %s\n' "$label" "$desc" "$(ties_report "$d/homer" "$d/csrnatss")" >> "$RESULTS"
+  if [ $ok -eq 0 ]; then
     printf 'PASS\t%s\t%s\n' "$label" "$desc" >> "$RESULTS"
   else
     printf 'FAIL\t%s\t%s\t(job%s: %s)\n' "$label" "$desc" "$n" "$(echo "$diffs" | tr '\n' ';')" >> "$RESULTS"
@@ -123,14 +169,16 @@ run_one() {  # run_one <job number>
     (cd "$d/homer2" && findcsRNATSS.pl "$hcs" $hopt -o out -genome "$genome" $args \
       > run.log 2>&1; echo $? > exit.txt)
     diffs=$(compare_dirs "$d/homer" "$d/homer2")
-    if [ $? -eq 0 ]; then
+    local ok2=$?
+    printf 'TIES\t%s\t%s\tHOMER vs HOMER: %s\n' "$label" "$desc" "$(ties_report "$d/homer" "$d/homer2")" >> "$RESULTS"
+    if [ $ok2 -eq 0 ]; then
       printf 'HOMER-SAME\t%s\t%s\n' "$label" "$desc" >> "$RESULTS"
     else
       printf 'HOMER-DIFFERS\t%s\t%s\t(job%s: %s)\n' "$label" "$desc" "$n" "$(echo "$diffs" | tr '\n' ';')" >> "$RESULTS"
     fi
   fi
 }
-export -f run_one compare_dirs
+export -f run_one compare_dirs ties_report
 export CSRNATSS OUT JOBLIST RESULTS TWICE
 
 seq 1 "$NJOBS" | xargs -P "$JOBS" -I{} bash -c 'run_one "$1"' _ {}
@@ -138,7 +186,7 @@ seq 1 "$NJOBS" | xargs -P "$JOBS" -I{} bash -c 'run_one "$1"' _ {}
 npass=$(grep -c '^PASS' "$RESULTS" || true)
 nfail=$(grep -c '^FAIL' "$RESULTS" || true)
 echo
-for label in updated bam2td synthetic edge; do
+for label in updated bam2td synthetic edge gtf synthgtf; do
   t=$(awk -F'\t' -v l="$label" '($1=="PASS"||$1=="FAIL") && $2==l' "$RESULTS" | wc -l | tr -d ' ')
   p=$(awk -F'\t' -v l="$label" '$1=="PASS" && $2==l' "$RESULTS" | wc -l | tr -d ' ')
   [ "$t" -gt 0 ] && echo "  $label: $p / $t"

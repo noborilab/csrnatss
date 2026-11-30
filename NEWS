@@ -1,3 +1,19 @@
+CHANGES IN VERSION 0.3.0 (2026-11-30)
+-------------------------------------
+
+* `call` now supports -gtf: the annotation block of findcsRNATSS.pl, with
+  the annotated TSS and exon regions from parseGTF.pl, the mergePeaks
+  annotation of the clusters, the true and false positive regions and the
+  input threshold learned from them (max CDF difference or -fisherExact),
+  <prefix>.inputDistribution.txt, the promoter-distal statistic and the
+  annotation columns. The nearest-TSS name columns, which HOMER fills in
+  Perl hash order, are chosen deterministically. About 18 times faster than
+  findcsRNATSS.pl with the Araport11 annotation, in less than half the
+  memory.
+
+* A log2 ratio equal to the input threshold no longer counts as over it
+  (csrnatss compared the printed ratio instead of the computed one).
+
 CHANGES IN VERSION 0.2.0 (2026-11-30)
 -------------------------------------
 

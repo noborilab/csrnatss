@@ -225,7 +225,7 @@ static void copy_into_library(tss_peak_t **arr, int n) {
 
 // PeakLibrary::setPeakTagSizeRefPos(NULL_OFFSET, so, eo), including the
 // sortChr() at its end.
-static void set_tag_size_ref_pos(tss_peak_t **arr, int n, int so, int eo) {
+void tss_set_tag_size_ref_pos(tss_peak_t **arr, int n, int so, int eo) {
   for (int i = 0; i < n; i++) {
     tss_peak_t *p = arr[i];
     p->ref_pos = (p->start + p->end) / 2;
@@ -317,7 +317,7 @@ static void peak_add_tag(tss_peak_t *pk, const homer_tag_t *t) {
 
 // PeakLibrary::addTagLibrary: ChrPeaks::addTagLibrary collects every tag in
 // each peak's window (both strands), then Peak::sortTags sorts each list.
-static void add_tag_library(tss_peak_t **arr, int n, const chrtags_t *ct) {
+void tss_add_tag_library(tss_peak_t **arr, int n, const chrtags_t *ct) {
   if (n == 0) return;
   for (int i = 0; i < n; i++) arr[i]->nrtags = 0;
   int *fin = finished_lengths(arr, n);
@@ -347,7 +347,7 @@ static void add_tag_library(tss_peak_t **arr, int n, const chrtags_t *ct) {
   }
 }
 
-static void free_peak_tags(tss_peak_t **arr, int n) {
+void tss_free_peak_tags(tss_peak_t **arr, int n) {
   for (int i = 0; i < n; i++) {
     free(arr[i]->rtags);
     arr[i]->rtags = NULL;
@@ -407,7 +407,7 @@ static homer_tag_t *coverage_tags(const tss_peak_t *pk, int frag, int *ncov) {
 }
 
 // Peak::centerPeak. HOMER does this arithmetic in single precision.
-static void center_peak(tss_peak_t *pk, int frag) {
+void tss_center_peak(tss_peak_t *pk, int frag) {
   int ncov = 0;
   homer_tag_t *cov = coverage_tags(pk, frag, &ncov);
   if (ncov < 1) {
@@ -732,16 +732,16 @@ void tss_cluster_chr(tss_result_t *res, const tss_params_t *par,
   // findPeaks: setPeakTagSizeRefPos(NULL_OFFSET, -half, half) with
   // half = (peakSize+1)/2.
   int half1 = (par->peak_size + 1) / 2;
-  set_tag_size_ref_pos(arr, n, -1 * half1, half1);
+  tss_set_tag_size_ref_pos(arr, n, -1 * half1, half1);
 
   // PeakLibrary::filterLocalPeaks
   if (par->local_fold > 0) {
     int half = par->peak_size / 2;
     int half_local = par->local_size / 2;
-    set_tag_size_ref_pos(arr, n, -1 * half, half);
+    tss_set_tag_size_ref_pos(arr, n, -1 * half, half);
     tss_count_tags(arr, n, ct);
     for (int i = 0; i < n; i++) arr[i]->local_fold = arr[i]->cnt;
-    set_tag_size_ref_pos(arr, n, -1 * half_local, half_local);
+    tss_set_tag_size_ref_pos(arr, n, -1 * half_local, half_local);
     tss_count_tags(arr, n, ct);
 
     double peak_length = (double)par->peak_size;
@@ -803,18 +803,18 @@ void tss_cluster_chr(tss_result_t *res, const tss_params_t *par,
 
   // PeakLibrary::centerPeaks
   int half = (int)(par->peak_size / 2.0);
-  set_tag_size_ref_pos(arr, n, -half - TSS_FRAGMENT_LENGTH,
+  tss_set_tag_size_ref_pos(arr, n, -half - TSS_FRAGMENT_LENGTH,
       half + TSS_FRAGMENT_LENGTH);
-  add_tag_library(arr, n, ct);
-  for (int i = 0; i < n; i++) center_peak(arr[i], TSS_FRAGMENT_LENGTH);
-  free_peak_tags(arr, n);
+  tss_add_tag_library(arr, n, ct);
+  for (int i = 0; i < n; i++) tss_center_peak(arr[i], TSS_FRAGMENT_LENGTH);
+  tss_free_peak_tags(arr, n);
 
   // PeakLibrary::analyzeTSSpattern
-  set_tag_size_ref_pos(arr, n, -half - TSS_FRAGMENT_LENGTH,
+  tss_set_tag_size_ref_pos(arr, n, -half - TSS_FRAGMENT_LENGTH,
       half + TSS_FRAGMENT_LENGTH);
-  add_tag_library(arr, n, ct);
+  tss_add_tag_library(arr, n, ct);
   for (int i = 0; i < n; i++) analyze_tss_pattern(arr[i]);
-  free_peak_tags(arr, n);
+  tss_free_peak_tags(arr, n);
 
   // ChrPeaks::checkForOutOfBoundsCoordinates
   int max_p = (int)ct->apparent_size;

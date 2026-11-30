@@ -139,4 +139,13 @@ void tss_count_tags(tss_peak_t **arr, int n, const chrtags_t *ct);
 // and the normalized tag count column of Peak::print.
 int tss_format_value(char *buf, size_t size, float v);
 
+// Peak centering as getPeakTags -center does it (PeakLibrary::centerPeaks):
+// PeakLibrary::setPeakTagSizeRefPos with its sort,
+void tss_set_tag_size_ref_pos(tss_peak_t **arr, int n, int so, int eo);
+// PeakLibrary::addTagLibrary (tags in each window, relative to refPos,
+// sorted), Peak::centerPeak for same-strand tags, and freeing the tag lists.
+void tss_add_tag_library(tss_peak_t **arr, int n, const chrtags_t *ct);
+void tss_center_peak(tss_peak_t *pk, int frag);
+void tss_free_peak_tags(tss_peak_t **arr, int n);
+
 #endif
