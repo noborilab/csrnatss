@@ -11,7 +11,8 @@
 #   out.stats.txt                 identical apart from the "cmd =" and
 #                                 "Random number used" lines
 #   out.tss.txt.freq.tsv,
-#   out.inputDistribution.txt     identical
+#   out.inputDistribution.txt,
+#   out.rnaDistribution.txt       identical
 # plus the same set of out.* files and the same exit status. Run run.sh first
 # (or set CSRNATSS_TEST_GEN) for the jobs on generated edge-case and gzipped
 # tag directories.
@@ -22,7 +23,11 @@
 #   CSRNATSS_TEST_OUT    scratch directory (default tests/_out)
 #   CSRNATSS_TEST_JOBS   parallel jobs (default: half the CPUs, at least 1)
 #   CSRNATSS_TEST_SETS   labels to run (default "updated bam2td synthetic edge
-#                        gtf synthgtf")
+#                        gtf synthgtf rna")
+#   CSRNATSS_TEST_RNA, CSRNATSS_TEST_RNA_CSRNA, CSRNATSS_TEST_RNA_GTF,
+#   CSRNATSS_TEST_RNA_FASTA  RNA-seq libraries for the rna jobs, with the
+#                        csRNA libraries, GTF and genome they go with (see
+#                        call_jobs.sh)
 #   CSRNATSS_TEST_GTF    annotation for the gtf jobs (default: the Araport11
 #                        GTF under ~/arabidopsis/ens); CSRNATSS_TEST_ENS_FASTA
 #                        its genome, CSRNATSS_TEST_SYNTH_GTF the synthetic one
@@ -56,7 +61,7 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 JOBLIST="$OUT/jobs.txt"
 RESULTS="$OUT/results.txt"
-SETS=${CSRNATSS_TEST_SETS:-"updated bam2td synthetic edge gtf synthgtf"}
+SETS=${CSRNATSS_TEST_SETS:-"updated bam2td synthetic edge gtf synthgtf rna"}
 
 # GTFs for the annotation jobs: the Araport11 annotation (decompressed, as
 # HOMER cannot read gzip), a chromosome 5 subset of it and its single-exon
@@ -113,7 +118,7 @@ compare_dirs() {
       echo "$f differs"; bad=1
     fi
   fi
-  for f in out.tss.txt.freq.tsv out.inputDistribution.txt; do
+  for f in out.tss.txt.freq.tsv out.inputDistribution.txt out.rnaDistribution.txt; do
     if [ -f "$a/$f" ] && [ -f "$b/$f" ] && ! cmp -s "$a/$f" "$b/$f"; then
       echo "$f differs"; bad=1
     fi
@@ -152,6 +157,7 @@ run_one() {  # run_one <job number>
     > run.log 2>&1; echo $? > exit.txt)
   # Where HOMER read other directories, its report names those paths.
   if [ "$hcs" != "$cs" ] && [ -f "$d/csrnatss/out.stats.txt" ]; then
+    # (-rna paths are the same for both programs)
     awk -v a="($cs)" -v b="($hcs)" -v c="($in)" -v e="($hin)" \
       '{i = index($0, a); if (i) $0 = substr($0, 1, i - 1) b substr($0, i + length(a));
         i = index($0, c); if (i) $0 = substr($0, 1, i - 1) e substr($0, i + length(c)); print}' \
@@ -191,7 +197,7 @@ seq 1 "$NJOBS" | xargs -P "$JOBS" -I{} bash -c 'run_one "$1"' _ {}
 npass=$(grep -c '^PASS' "$RESULTS" || true)
 nfail=$(grep -c '^FAIL' "$RESULTS" || true)
 echo
-for label in updated bam2td synthetic edge gtf synthgtf; do
+for label in updated bam2td synthetic edge gtf synthgtf rna; do
   t=$(awk -F'\t' -v l="$label" '($1=="PASS"||$1=="FAIL") && $2==l' "$RESULTS" | wc -l | tr -d ' ')
   p=$(awk -F'\t' -v l="$label" '$1=="PASS" && $2==l' "$RESULTS" | wc -l | tr -d ' ')
   [ "$t" -gt 0 ] && echo "  $label: $p / $t"

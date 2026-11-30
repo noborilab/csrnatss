@@ -139,6 +139,36 @@ check "header: findpeaks reports the tag threshold by default" \
 check "header: but not with -homerCompat" \
   bash -c "! '$CSRNATSS' findpeaks '$F/ties/cs' -size 100 -tagThreshold 3 -L 0 -homerCompat 2> /dev/null | grep -q 'Manual tag'"
 
+
+# 4 again, with RNA-seq: the -rnaRegion window of the cluster at 100.
+call_case negstart rna.compat -genome none -rna "$F/negstart/rna" -homerCompat
+call_case negstart rna.default -genome none -rna "$F/negstart/rna"
+check "negstart: HOMER keeps the 150 bp RNA-seq count when -rnaRegion starts before 0" \
+  test "$(col "$F/negstart/rna.compat/out.alltss.txt" 100 10)" = 100.00
+check "negstart: by default the -rnaRegion window is counted" \
+  test "$(col "$F/negstart/rna.default/out.alltss.txt" 100 10)" = 40.00
+
+# 8. -noFilterRNA and -rnaseqStrand, which HOMER ignores.
+call_case rnaopts compat -genome none -rna "$F/rnaopts/rna" -noFilterRNA -rnaseqStrand -
+call_case rnaopts plus -genome none -rna "$F/rnaopts/rna"
+call_case rnaopts nofilter -genome none -rna "$F/rnaopts/rna" -noFilterRNA
+call_case rnaopts minus -genome none -rna "$F/rnaopts/rna" -rnaseqStrand -
+call_case rnaopts both -genome none -rna "$F/rnaopts/rna" -rnaseqStrand both
+check "rnaopts: HOMER filters on RNA-seq despite -noFilterRNA" \
+  test "$(col "$F/rnaopts/compat/out.alltss.txt" 5000 26)" = FP-overRNA
+check "rnaopts: HOMER counts the RNA strand despite -rnaseqStrand -" \
+  test "$(col "$F/rnaopts/compat/out.alltss.txt" 10000 26)" = valid
+check "rnaopts: by default RNA-seq upstream on the same strand filters" \
+  test "$(col "$F/rnaopts/plus/out.alltss.txt" 5000 26)" = FP-overRNA
+check "rnaopts: -noFilterRNA keeps the cluster and says so" \
+  bash -c "[ \"\$(awk -F'\t' '\$3 <= 5000 && \$4 >= 5000 {print \$26}' '$F/rnaopts/nofilter/out.alltss.txt')\" = valid ] &&
+    grep -q 'RNA-seq was not used to filter' '$F/rnaopts/nofilter/out.stats.txt'"
+check "rnaopts: -rnaseqStrand - counts the other strand" \
+  bash -c "[ \"\$(awk -F'\t' '\$3 <= 10000 && \$4 >= 10000 {print \$26}' '$F/rnaopts/minus/out.alltss.txt')\" = FP-overRNA ] &&
+    [ \"\$(awk -F'\t' '\$3 <= 5000 && \$4 >= 5000 {print \$26}' '$F/rnaopts/minus/out.alltss.txt')\" = valid ]"
+check "rnaopts: -rnaseqStrand both counts both" \
+  test "$(col "$F/rnaopts/both/out.alltss.txt" 10000 10)" = 200.00
+
 echo
 echo "Determinism and independence of input order:"
 SYN="$DATA/tagdir"
@@ -255,6 +285,9 @@ threads_call synthetic "$SYN/condA_csrna1" "$SYN/condA_input1" "$DATA/genome.fa"
 threads_call multi "$M/multi_cs" "$M/multi_in" "$M/multi_genome.fa" -gtf "$M/multi_genes.gtf"
 threads_call multi.nogtf "$M/multi_cs" "$M/multi_in" "$M/multi_genome.fa"
 threads_call multi.noinput "$M/multi_cs" - none -gtf "$M/multi_genes.gtf"
+threads_call multi.rna "$M/multi_cs" "$M/multi_in" "$M/multi_genome.fa" -gtf "$M/multi_genes.gtf" \
+  -rna "$M/multi_rna"
+threads_call multi.rnastrand "$M/multi_cs" - none -rna "$M/multi_rna" -rnaseqStrand both
 check "the multi-chromosome case has clusters on four chromosomes" \
   test "$(tail -n +2 "$OUT/threads/multi.default.1/out.alltss.txt" | cut -f2 | sort -u | wc -l | tr -d ' ')" = 4
 for d in "$M/multi_cs" "$M/multi_in" "$OUT"/edge/chrnames "$OUT"/edge/fractional; do

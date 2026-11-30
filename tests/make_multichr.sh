@@ -3,13 +3,15 @@
 # tests/data, so that -cpu has several chromosomes to work on (the shipped
 # synthetic genome has one). Usage: make_multichr.sh <out>
 #
-# Writes <out>/multi_cs and <out>/multi_in (tag directories),
+# Writes <out>/multi_cs, <out>/multi_in and <out>/multi_rna (tag directories),
 # <out>/multi_genome.fa and <out>/multi_genes.gtf, with
 #   testchr1    condA_csrna1 and condA_input1 as they are
 #   chr2        condA_csrna2 and condA_input2
 #   chr10       condB_csrna1, and every other condA_input1 record
 #   scaffold_3  condA_csrna1 shifted by 1 kb, csRNA only and not in the FASTA
 #   chrM        every third condA_input1 record, input only
+# and RNA-seq from condA_rna1 on testchr1, every other record of it on chr2
+# and the records past 30 kb on chr10.
 # chr2 and chr10 copy testchr1's sequence and genes (with the chromosome
 # name prefixed to the IDs), and the FASTA and GTF each add a chromosome no
 # library has.
@@ -17,7 +19,7 @@ set -euo pipefail
 DATA=$(cd "$(dirname "$0")" && pwd)/data
 SYN="$DATA/tagdir"
 out=$1
-mkdir -p "$out/multi_cs" "$out/multi_in"
+mkdir -p "$out/multi_cs" "$out/multi_in" "$out/multi_rna"
 
 rename() {  # rename <chr> [awk condition] [shift]: tag records on stdin
   awk -F'\t' -v c="$1" -v s="${3:-0}" 'BEGIN{OFS="\t"} '"${2:-1}"' {$2 = c; $3 += s; print}'
@@ -30,8 +32,11 @@ rename testchr1 < "$SYN/condA_input1/testchr1.tags.tsv" > "$out/multi_in/testchr
 rename chr2 < "$SYN/condA_input2/testchr1.tags.tsv" > "$out/multi_in/chr2.tags.tsv"
 rename chr10 'NR % 2 == 0' < "$SYN/condA_input1/testchr1.tags.tsv" > "$out/multi_in/chr10.tags.tsv"
 rename chrM 'NR % 3 == 0' < "$SYN/condA_input1/testchr1.tags.tsv" > "$out/multi_in/chrM.tags.tsv"
+rename testchr1 < "$SYN/condA_rna1/testchr1.tags.tsv" > "$out/multi_rna/testchr1.tags.tsv"
+rename chr2 'NR % 2 == 0' < "$SYN/condA_rna1/testchr1.tags.tsv" > "$out/multi_rna/chr2.tags.tsv"
+rename chr10 '$3 > 30000' < "$SYN/condA_rna1/testchr1.tags.tsv" > "$out/multi_rna/chr10.tags.tsv"
 
-for d in "$out/multi_cs" "$out/multi_in"; do
+for d in "$out/multi_cs" "$out/multi_in" "$out/multi_rna"; do
   tot=$(cat "$d"/*.tags.tsv | awk -F'\t' '{s += $5} END{printf "%.1f", s}')
   pos=$(cat "$d"/*.tags.tsv | wc -l | tr -d ' ')
   {

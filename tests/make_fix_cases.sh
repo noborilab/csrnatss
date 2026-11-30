@@ -65,6 +65,17 @@ c1	t	exon	100	600	.	+	.	gene_id "G1"; transcript_id "G1.1";
 c1	t	exon	900	1000	.	+	.	gene_id "G1"; transcript_id "G1.1";
 GTF
 
+# RNA-seq for negstart: the -rnaRegion window (-50 to 90) starts before the
+# chromosome; reads at 30 (in it) and 160 (in the 150 bp window only).
+printf '30 + 4\n160 + 6\n' | mktd "$out/negstart/rna" 1000000
+
+# rnaopts: RNA-seq upstream of the cluster at 5000 on its strand and of the
+# one at 10000 on the other strand, for -noFilterRNA and -rnaseqStrand.
+mkdir -p "$out/rnaopts"
+printf '5000 + 10\n10000 + 10\n' | mktd "$out/rnaopts/cs" 1000000
+printf '5000 + 1\n10000 + 1\n' | mktd "$out/rnaopts/in" 1000000
+printf '4950 + 20\n9950 - 20\n' | mktd "$out/rnaopts/rna" 1000000
+
 # sequence: valid clusters at 500 and 10000 for the frequency file.
 mkdir -p "$out/sequence"
 printf '500 + 10\n10000 + 10\n' | mktd "$out/sequence/cs" 1000000

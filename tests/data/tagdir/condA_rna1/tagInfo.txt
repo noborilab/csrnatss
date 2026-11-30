@@ -1,0 +1,6 @@
+name	Unique Positions	Total Tags
+genome=genome.fa	2258	4177.0
+fragmentLengthEstimate=1		
+peakSizeEstimate=150		
+gsizeEstimate=79787		
+testchr1	2258	4177.0

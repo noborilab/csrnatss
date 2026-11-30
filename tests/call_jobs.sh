@@ -114,6 +114,28 @@ if [ -d "$SYNTH2" ] && [ -f "$SGTF" ] && [ "$QUICK" != 1 ]; then
   done
   job synthgtf "$SYNTH2/condA_csrna1" "$SYNTH2/condA_input1" "$SFASTA" "$P0 -gtf $SGTF -fisherExact"
 fi
+# RNA-seq (-rna), on the synthetic library made by make_synthetic_rna.sh and
+# the multi-chromosome case.
+SRNA="$SYNTH2/condA_rna1"
+if [ -d "$SRNA" ] && [ -f "$SGTF" ] && [ "$QUICK" != 1 ]; then
+  S="$SYNTH2"
+  job synthgtf "$S/condA_csrna1" "$S/condA_input1" "$SFASTA" "$P0 -rna $SRNA -gtf $SGTF"
+  job synthgtf "$S/condA_csrna1" "-" none "$P0 -rna $SRNA -gtf $SGTF"
+  job synthgtf "$S/condA_csrna2" "$S/condA_input2" none "$P1 -rna $SRNA -gtf $SGTF"
+  job synthgtf "$S/condA_csrna1" "$S/condA_input1" none "$P0 -rna $SRNA -gtf $SGTF -fisherExact"
+  job synthgtf "$S/condA_csrna1" "$S/condA_input1" none \
+    "$P0 -rna $SRNA -gtf $SGTF -noFilterRNA -rnaseqStrand both -minDistDiff 0.9"
+  job synthgtf "$S/condA_csrna1" "$S/condA_input1" none \
+    "$P0 -rna $SRNA -gtf $SGTF -maxRNALog2Fold 1.5 -stableThreshold 100000"
+  job synthgtf "$S/condA_csrna1" "$S/condA_input1" none \
+    "$P0 -rna $SRNA -gtf $SGTF -rnaRegion -300,-1 -senseRegion 0,1000"
+  job synthgtf "$S/condA_csrna1" "$S/condA_input1" none \
+    "$P0 -rna $SRNA -gtf $SGTF -rnaRegion 10,-150 -senseRegion 300"
+  job synthgtf "$S/condA_csrna1" "$S/condA_input1" none "$P0 -rna $S/condA_input2 -gtf $SGTF"
+  job synthetic "$S/condA_csrna1" "$S/condA_input1" "$SFASTA" "$P0 -rna $SRNA"
+  job synthetic "$S/condA_csrna1" "-" "$SFASTA" "$P1 -rna $SRNA"
+  job synthetic "$S/condB_csrna1" "-" none "$P0 -rna $SRNA -senseRegion -200,300"
+fi
 # Several chromosomes, so that -cpu 3 in P0 runs threads (make_multichr.sh).
 M="$GEN/edge"
 if [ -d "$M/multi_cs" ] && [ "$QUICK" != 1 ]; then
@@ -122,6 +144,41 @@ if [ -d "$M/multi_cs" ] && [ "$QUICK" != 1 ]; then
   job synthgtf "$M/multi_cs" "-" "$M/multi_genome.fa" "$P0 -gtf $M/multi_genes.gtf"
   job synthetic "$M/multi_cs" "$M/multi_in" "$M/multi_genome.fa" "$P0"
   job synthetic "$M/multi_in" "-" "$M/multi_genome.fa" "$P1 -cpu 2"
+  job synthgtf "$M/multi_cs" "$M/multi_in" "$M/multi_genome.fa" \
+    "$P0 -rna $M/multi_rna -gtf $M/multi_genes.gtf"
+  job synthgtf "$M/multi_cs" "-" none "$P1 -cpu 8 -rna $M/multi_rna -gtf $M/multi_genes.gtf"
+  job synthetic "$M/multi_cs" "$M/multi_in" none "$P0 -rna $M/multi_rna"
+fi
+# Real RNA-seq: total RNA-seq libraries <genotype>_shoot_rna<n>-tagDir (the
+# RNA-sense mate) and -full-tagDir (both mates), paired with the csRNA and
+# input libraries <genotype>_shoot_csrna<n> and _input<n> of the same
+# genotype and replicate number, with their GTF and genome.
+RNA=${CSRNATSS_TEST_RNA:-}
+RCS=${CSRNATSS_TEST_RNA_CSRNA:-}
+RGTF=${CSRNATSS_TEST_RNA_GTF:-}
+RFASTA=${CSRNATSS_TEST_RNA_FASTA:-none}
+if [ -n "$RNA" ] && [ -d "$RNA" ] && [ -n "$RCS" ] && [ -d "$RCS" ] && [ -f "$RGTF" ]; then
+  G="-gtf $RGTF"
+  for g in col0 hen2 rrp4; do
+    for r in 1 2; do
+      [ -d "$RNA/${g}_shoot_rna$r-tagDir" ] || continue
+      job rna "$RCS/${g}_shoot_csrna$r" "$RCS/${g}_shoot_input$r" "$RFASTA" \
+        "$P0 -rna $RNA/${g}_shoot_rna$r-tagDir $G"
+      [ "$QUICK" = 1 ] && break 2
+    done
+  done
+  if [ "$QUICK" != 1 ] && [ -d "$RNA/hen2_shoot_rna1-tagDir" ]; then
+    H="$RCS/hen2_shoot_csrna1"; HI="$RCS/hen2_shoot_input1"; HR="$RNA/hen2_shoot_rna1"
+    job rna "$H" "$HI" "$RFASTA" "$P0 -rna $HR-full-tagDir $G"
+    job rna "$H" "$HI" "$RFASTA" "$P0 -rna $HR-tagDir"
+    job rna "$H" "-" "$RFASTA" "$P0 -rna $HR-tagDir $G"
+    job rna "$H" "$HI" none "$P0 -rna $HR-tagDir $G -rnaseqStrand -"
+    job rna "$H" "$HI" none "$P0 -rna $HR-tagDir $G -rnaseqStrand both"
+    job rna "$H" "$HI" none "$P0 -rna $HR-tagDir $G -noFilterRNA"
+    job rna "$RCS/col0_shoot_csrna2" "$RCS/col0_shoot_input2" none \
+      "$P1 -rna $RNA/col0_shoot_rna2-full-tagDir $G -stableThreshold 5 -maxRNALog2Fold 0.5"
+    job rna "$RCS/rrp4_shoot_csrna2" "-" none "$P0 -cpu 8 -rna $RNA/rrp4_shoot_rna2-full-tagDir"
+  fi
 fi
 if [ -d "$SYNTH2" ]; then
   for p in "$P0" "$P1"; do
