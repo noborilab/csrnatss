@@ -1,9 +1,10 @@
 # csrnatss: a standalone csRNA-seq TSS caller
 
 A C port of `findcsRNATSS.pl`, the csRNA-seq transcription start site caller from
-[HOMER](http://homer.ucsd.edu/homer/) by Christopher Benner. It gives the same TSS
-calls as HOMER without needing HOMER, Perl or HOMER's helper programs, and runs about
-5 to 20 times faster in a fraction of the memory.
+[HOMER](http://homer.ucsd.edu/homer/) by Christopher Benner. It uses HOMER's method
+without needing HOMER, Perl or HOMER's helper programs, and runs about 5 to 20 times
+faster in a fraction of the memory. By default it fixes a few HOMER bugs; with
+`-homerCompat` its output is identical to HOMER's.
 
 * Call TSSs from csRNA and input tag directories: [csrnatss call](#csrnatss-call)
 * Cluster tags into TSS regions: [csrnatss findpeaks](#csrnatss-findpeaks)
@@ -60,26 +61,18 @@ not implemented. Run `csrnatss findpeaks -h` for all options.
 
 ## Differences from HOMER
 
-The calls, scores, counts and statistics are identical to HOMER's, which `make test`
-checks on real and synthetic data. The output differs only where HOMER is not
-reproducible between its own runs:
-
-* Rows of `tss.txt` and `alltss.txt` come in a fixed order, where HOMER uses Perl's
-  hash order.
-* With `-gtf`, when several annotated TSSs are equally close to a cluster, the
-  "Closest TSS" name columns pick one deterministically, where HOMER picks one in hash
-  order.
-* The "Random number used" line in `stats.txt` is derived from the command line, so
-  repeated runs give identical files.
+By default csrnatss keeps HOMER's method but fixes some of its bugs and its
+dependence on the C library's sort order, which changes the calls for under 1%
+of TSS clusters; [NOTES.md](NOTES.md#default-mode) lists the fixes and their effect.
+With `-homerCompat`, both commands reproduce HOMER instead, bugs included, and
+`make test` checks that the calls, scores, counts and statistics are identical to
+HOMER's (on the same platform, since HOMER's ties depend on its C library). Either
+way, rows of `tss.txt` and `alltss.txt` come in a fixed order rather than Perl's hash
+order, the "Closest TSS" name columns pick one of several equally close TSSs
+deterministically, and the "Random number used" line in `stats.txt` is derived from
+the command line, so repeated runs give identical files.
 
 csrnatss also reads gzipped tag files (`<chr>.tags.tsv.gz`), with the same results.
-
-HOMER breaks ties between equally high candidate positions with the C library's
-`qsort()`, whose tie order differs between platforms, so HOMER's calls differ slightly
-between macOS and Linux (about 1% of clusters). csrnatss does the same so that it
-matches HOMER on the same platform. It has only been verified on macOS so far.
-
-See [NOTES.md](NOTES.md) for the details of how HOMER's behaviour is reproduced.
 
 ## Credits
 

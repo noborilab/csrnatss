@@ -1,3 +1,23 @@
+CHANGES IN VERSION 0.4.0 (2026-11-30)
+-------------------------------------
+
+* New -homerCompat option for `call` and `findpeaks`: the exact HOMER
+  behaviour of earlier versions, bugs included. `make test` runs the HOMER
+  comparisons in this mode.
+
+* By default csrnatss now fixes HOMER's bugs and nondeterminism while
+  keeping its method: sort ties are broken by position, strand and ID
+  instead of by the C library, every overlap is found in the false-positive
+  filter, ratios use unrounded counts, regions starting before the
+  chromosome are kept, the frequency file counts every position and reads
+  sequences cleanly, an invalid -pseudoCount is an error and a run without
+  valid clusters writes a complete report, reads at the start of identical
+  windows count in all of them, the closest-TSS gene columns keep their
+  values, and the findpeaks header reports the tag threshold. This changes
+  under 1% of clusters; NOTES.md lists each fix and its effect.
+
+* New tests of default mode that need no HOMER (make test-default).
+
 CHANGES IN VERSION 0.3.0 (2026-11-30)
 -------------------------------------
 

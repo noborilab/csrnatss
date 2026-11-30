@@ -1,7 +1,93 @@
 # Notes on reproducing HOMER
 
 Details behind csrnatss' exact agreement with HOMER, for anyone changing the code.
-The source files cite the HOMER functions each part reproduces.
+The source files cite the HOMER functions each part reproduces. Everything under
+[Exactness](#exactness) describes `-homerCompat`; the default mode differs as
+described first.
+
+## Default mode
+
+Without `-homerCompat`, csrnatss fixes the HOMER bugs and nondeterminism below. The
+method is unchanged: the same clustering, windows, sizes, thresholds and input
+filter. Each fix has a switch in `src/compat.h`, and for testing the variable
+`CSRNATSS_FIXES` (a comma-separated list of the names below, `all` or `none`) turns
+on a subset. `tests/run_default.sh` shows each one on a small hand-made case.
+
+The effect was measured with the pipeline's settings and `-gtf` on four
+Arabidopsis csRNA/input pairs (TAIR10, Araport11) and six shoot pairs (TAIR12),
+18,000 to 55,000 clusters each, every fix after `ties` measured on top of it:
+
+- **`ties`**: HOMER sorts candidate positions by height with `qsort()` and a
+  comparator on the height alone, so equally high candidates, which are common,
+  are ordered by the C library, and HOMER's calls differ between platforms. Later
+  sorts tie on identical coordinates and take their order from HOMER's hash
+  tables. By default every sort breaks ties on position, then strand, then
+  record or ID, and tag records are always sorted and merged (HOMER keeps a file
+  that is already in order as it is and compares read lengths as `char`), so
+  output depends neither on the C library nor on record order. Effect: about
+  0.2% of clusters added or removed (they move to the other of two tied
+  positions), 0.5 to 1.5% of rows with other changes, mostly near the moved
+  clusters, and one learned threshold changed (hen2 shoot 1, -0.29 to -0.25).
+- **`cobound`**: in the false-positive filter, `mergePeaks -cobound 1 -d 400`
+  resizes the regions to 400 bp and then scans arrays that are no longer sorted
+  by start, so it misses some overlaps. By default the arrays are sorted again.
+  Effect: 0.1 to 0.3% fewer false positives; no threshold change except hen2
+  shoot 1 (-0.25 to -0.48, 282 more valid clusters), whose CDF difference has a
+  flat maximum.
+- **`rounding`**: the log2 ratios, the bidirectional test and the read threshold
+  of the threshold sets use counts that getPeakTags and annotatePeaks.pl have
+  printed to two decimals twice. By default they use the unrounded normalized
+  counts; the printed counts do not change. Effect: the trailing digits of every
+  ratio, thresholds changed in the third or fourth decimal, 0 to 99 clusters per
+  library no longer valid.
+- **`negstart`**: bed2pos.pl drops regions that start before position 0, so
+  clusters near a chromosome start get `na` antisense columns and annotated TSSs
+  within 2 kb of a chromosome start drop out of the TSS regions. By default they
+  are kept with their coordinates (clamping the start would move the centres the
+  regions are resized around; there are no reads before position 1 to count).
+  Effect: 3 to 6 clusters per TAIR10 library, none in the TAIR12 shoot panel.
+- **`sequence`**: the frequency file counts only 2000 of the 2001 positions of
+  each window (its last row is always zero), homerTools extract shifts a window
+  that starts before the chromosome, and the CR of CRLF FASTA files is read as
+  N. By default every position is counted, positions outside the chromosome are
+  N, and white space in sequence lines is ignored. Effect: the frequency file
+  only.
+- **`report`**: findcsRNATSS.pl dies dividing by zero when `-pseudoCount` is 0
+  and a count is zero, and when no cluster is valid it dies halfway through
+  `stats.txt`. By default `-pseudoCount` must be greater than 0, and a run
+  without valid clusters writes the full report with NA. Frequencies with
+  nothing counted are NA. Effect: none on these libraries.
+- **`edges`**: getPeakTags and the centring step stop scanning windows at the
+  first one starting at a read's position, so when several identical windows
+  start there only one gets the read. By default all do. Effect: at most one
+  cluster per library directly; through duplicate annotated regions the hen2
+  shoot 1 threshold moves again (-0.25 to -0.44, 253 more valid clusters).
+- **`genes`**: annotatePeaks.pl stores a new accession under the gene ID instead
+  of the accession, wiping that gene's name and type in the "Closest TSS"
+  columns, in Perl hash order. Effect: the type column of about 110 to 180
+  Araport11 rows.
+- **`header`**: findPeaks' header line for the tag threshold sits in a branch that
+  tests the Poisson mode twice and never runs. By default `findpeaks` prints it.
+
+Altogether, relative to `-homerCompat`, default mode adds about 0.2% of clusters
+and removes as many, changes other columns of 0.5 to 1.8% of rows beyond the ratio
+digits, and moves the learned threshold by at most 0.012, except for hen2 shoot 1
+(-0.29 to -0.48, 236 clusters more and 20 fewer valid), where several fixes move
+it along a flat maximum.
+
+Left as HOMER has them, because changing them would change the method rather than
+fix a bug:
+
+- The tag threshold is applied as `height >= threshold - 0.1`, the focus ratio's
+  denominator starts at 1, and peaks can end up closer than `-minDist` because the
+  masking scan stops at the first tag beyond the distance.
+- A tag record's window sum in findPeaks counts only the records after it, so
+  later records at the same position get smaller sums than the first; the first
+  is always the candidate that counts.
+- Single exons with `-includeSingleExons` enter the false-positive set only under
+  a renamed copy that is never counted.
+- Single precision in findPeaks, and the floating point contraction the compiler
+  applies, which can change the last digits between compilers.
 
 ## Exactness
 
