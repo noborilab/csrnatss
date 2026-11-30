@@ -28,6 +28,7 @@
 #include <sys/stat.h>
 #include "annot.h"
 #include "callcs.h"
+#include "compat.h"
 #include "homerutil.h"
 #include "perlish.h"
 #include "seqfreq.h"
@@ -48,7 +49,7 @@ typedef struct {
   const char *size, *ntag, *L, *mindist;
   const char *pseudo, *deflog2, *antisense, *sense, *rnaregion;
   const char *dist, *stable, *bi, *maxinput;
-  int fisher, include_single, metagene;
+  int fisher, include_single, metagene, homer_compat;
 } call_opts_t;
 
 static void usage_call(FILE *fp) {
@@ -63,6 +64,7 @@ static void usage_call(FILE *fp) {
     "\n"
     "Options (as in findcsRNATSS.pl):\n"
     "  -o, -prefix <prefix>    output prefix (default: out)\n"
+    "  -homerCompat            reproduce findcsRNATSS.pl exactly, bugs included\n"
     "  -i <input tag dir>      csRNA input library\n"
     "  -genome <fasta|none>    genome FASTA file, used for the frequency file\n"
     "  -gtf <file>             gene annotation (uncompressed GTF)\n"
@@ -264,6 +266,8 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     } else if (strcmp(a, "-metagene") == 0) {
       o.metagene = 1;
     } else if (strcmp(a, "-noFilterRNA") == 0) {
+    } else if (strcmp(a, "-homerCompat") == 0) {
+      o.homer_compat = 1;
     } else if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) {
       usage_call(stdout);
       return EXIT_SUCCESS;
@@ -272,6 +276,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     }
   }
 
+  compat_set(o.homer_compat);
   if (o.gtf != NULL) {
     struct stat gst;
     if (stat(o.gtf, &gst) != 0 || !S_ISREG(gst.st_mode)) {

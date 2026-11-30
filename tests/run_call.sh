@@ -145,7 +145,7 @@ run_one() {  # run_one <job number>
   (cd "$d/homer" && findcsRNATSS.pl "$hcs" $hopt -o out -genome "$genome" $args \
     > run.log 2>&1; echo $? > exit.txt)
   # shellcheck disable=SC2086
-  (cd "$d/csrnatss" && "$CSRNATSS" call "$cs" $iopt -o out -genome "$genome" $args \
+  (cd "$d/csrnatss" && "$CSRNATSS" call "$cs" -homerCompat $iopt -o out -genome "$genome" $args \
     > run.log 2>&1; echo $? > exit.txt)
   # Where HOMER read other directories, its report names those paths.
   if [ "$hcs" != "$cs" ] && [ -f "$d/csrnatss/out.stats.txt" ]; then

@@ -193,7 +193,7 @@ run_one() {  # run_one <line number in JOBLIST>
   # shellcheck disable=SC2086
   "$FINDPEAKS" "$reftd" -style tss $args > "$ref" 2> "$ref.log"
   # shellcheck disable=SC2086
-  "$CSRNATSS" findpeaks "$td" -style tss $args > "$new" 2> "$new.log"
+  "$CSRNATSS" findpeaks "$td" -style tss -homerCompat $args > "$new" 2> "$new.log"
   local rc=$?
   # Only the "# cmd =" line may differ (it names the program).
   if [ $rc -eq 0 ] && cmp -s <(grep -v "$skip" "$ref") <(grep -v "$skip" "$new"); then

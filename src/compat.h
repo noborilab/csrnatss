@@ -1,0 +1,45 @@
+/*
+ *   csrnatss: a standalone port of HOMER's csRNA-seq TSS caller.
+ *   Copyright (C) 2026  Benjamin Jean-Marie Tremblay
+ *
+ *   Ported from HOMER, Copyright (C) 2009-2014  Christopher Benner
+ *   <cbenner@salk.edu>, also distributed under the GNU GPL version 3 or
+ *   later. See AUTHORS and README.md for details.
+ *
+ *   This program is free software: you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation, either version 3 of the License, or
+ *   (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ *
+ */
+
+// Behaviour switches. By default csrnatss fixes HOMER's bugs and
+// nondeterminism; -homerCompat turns every fix off to reproduce HOMER
+// byte for byte. CSRNATSS_FIXES (a comma-separated list of fix names, or
+// "none") selects a subset, which the tests use to measure each fix alone.
+
+#ifndef CSRNATSS_COMPAT_H
+#define CSRNATSS_COMPAT_H
+
+enum {
+  FIX_ALL = ~0u
+};
+
+extern unsigned int csr_fixes;
+
+static inline int fixed(unsigned int fix) {
+  return (csr_fixes & fix) != 0;
+}
+
+// Applies -homerCompat (all fixes off) or CSRNATSS_FIXES.
+void compat_set(int homer_compat);
+
+#endif

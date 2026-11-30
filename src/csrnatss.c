@@ -27,6 +27,7 @@
 #include "homerutil.h"
 #include "tagdir.h"
 #include "callcs.h"
+#include "compat.h"
 #include "tsspeaks.h"
 #include "util.h"
 #include "version.h"
@@ -71,6 +72,7 @@ static void usage_findpeaks(FILE *fp) {
     "  -norm <num>           tag total for normalization (default 1e7)\n"
     "  -gsize <num>          genome size (default 2e9, or the tag directory's\n"
     "                        gsizeEstimate when smaller)\n"
+    "  -homerCompat          reproduce HOMER exactly, bugs included\n"
     "  -o <file|auto>        output file (default stdout; auto writes\n"
     "                        <tag directory>/tsr.txt)\n"
     "  -h                    show this help\n");
@@ -103,6 +105,7 @@ static int cmd_findpeaks(int argc, char **argv, char *cmd) {
   const char *outfile = NULL;
   tss_params_t par;
   tss_params_default(&par);
+  int homer_compat = 0;
 
   // Malformed numbers keep the default, as with findPeaks' sscanf().
   for (int i = 2; i < argc; i++) {
@@ -110,6 +113,8 @@ static int cmd_findpeaks(int argc, char **argv, char *cmd) {
     if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) {
       usage_findpeaks(stdout);
       return EXIT_SUCCESS;
+    } else if (strcmp(a, "-homerCompat") == 0) {
+      homer_compat = 1;
     } else if (strcmp(a, "-style") == 0) {
       const char *s = next_arg(argc, argv, &i);
       if (strcmp(s, "tss") != 0 && strcmp(s, "tsr") != 0) {
@@ -124,6 +129,7 @@ static int cmd_findpeaks(int argc, char **argv, char *cmd) {
       quit("Unknown or unsupported option: %s (see csrnatss findpeaks -h)", a);
     }
   }
+  compat_set(homer_compat);
   if (!par.have_thresh) {
     quit("One of -ntagThreshold or -tagThreshold is required");
   }
