@@ -49,8 +49,9 @@ typedef struct {
   const char *tagdir, *inputdir, *rnadir, *gtf, *prefix, *genome;
   const char *size, *ntag, *L, *mindist;
   const char *pseudo, *deflog2, *antisense, *sense, *rnaregion;
-  const char *dist, *stable, *bi, *maxinput;
-  int fisher, include_single, metagene, homer_compat;
+  const char *dist, *stable, *bi, *maxinput, *maxrna, *mindistdiff;
+  const char *rnastrand;
+  int fisher, include_single, metagene, homer_compat, nofilter;
 } call_opts_t;
 
 static void usage_call(FILE *fp) {
@@ -58,38 +59,45 @@ static void usage_call(FILE *fp) {
     "Usage: csrnatss call <csRNA tag directory> [options]\n"
     "\n"
     "Identifies TSS clusters like HOMER's findcsRNATSS.pl, with -genome none\n"
-    "or a FASTA file and optionally a GTF annotation. Writes <prefix>.tss.txt,\n"
-    "<prefix>.alltss.txt, <prefix>.stats.txt, with -gtf and -i\n"
-    "<prefix>.inputDistribution.txt, and with a FASTA genome\n"
-    "<prefix>.tss.txt.freq.tsv.\n"
+    "or a FASTA file and optionally a GTF annotation and RNA-seq. Writes\n"
+    "<prefix>.tss.txt, <prefix>.alltss.txt, <prefix>.stats.txt, with -gtf\n"
+    "<prefix>.inputDistribution.txt (with -i) and .rnaDistribution.txt (with\n"
+    "-rna), and with a FASTA genome <prefix>.tss.txt.freq.tsv.\n"
     "\n"
     "Options (as in findcsRNATSS.pl):\n"
     "  -o, -prefix <prefix>    output prefix (default: out)\n"
     "  -homerCompat            reproduce findcsRNATSS.pl exactly, bugs included\n"
     "  -i <input tag dir>      csRNA input library\n"
+    "  -rna <RNA-seq tag dir>  RNA-seq library (read 5' ends on the RNA strand)\n"
     "  -genome <fasta|none>    genome FASTA file, used for the frequency file\n"
     "  -gtf <file>             gene annotation (uncompressed GTF)\n"
-    "  -includeSingleExons     use single-exon genes for the threshold too\n"
-    "  -fisherExact            choose the threshold by hypergeometric p-value\n"
-    "  -maxInputLog2Fold <#>   cap on the learned threshold (default 3e10)\n"
+    "  -includeSingleExons     use single-exon genes for the thresholds too\n"
+    "  -fisherExact            choose thresholds by hypergeometric p-value\n"
+    "  -maxInputLog2Fold <#>   cap on the learned input threshold (3e10)\n"
+    "  -maxRNALog2Fold <#>     cap on the learned RNA-seq threshold (3e10)\n"
     "  -size <#>               TSS cluster size for findPeaks (default 150)\n"
     "  -ntagThreshold <#>      minimum normalized tags per cluster (default 7)\n"
     "  -L <#>                  local fold enrichment for findPeaks (default 2)\n"
     "  -minDist <#>            minimum distance between clusters\n"
     "  -pseudoCount <#>        pseudo count for log2 ratios (default 1)\n"
-    "  -defaultLog2Fold <#>    log2 fold over input required (default 1)\n"
+    "  -defaultLog2Fold <#>    log2 fold required when none is learned (1)\n"
     "  -antisenseRegion <#,#>  region for antisense signal (default -500,100)\n"
+    "  -rnaRegion <#,#>        region for RNA-seq contamination (-150,-10)\n"
+    "  -senseRegion <#,#>      region for RNA-seq stability (-100,500)\n"
     "  -biThreshold <#>        antisense signal for bidirectional (default 2)\n"
+    "  -stableThreshold <#>    RNA-seq signal for a stable transcript (2)\n"
     "  -dist <#>               distance from a TSS considered distal (500)\n"
-    "  -stableThreshold, -senseRegion, -rnaRegion, -maxRNALog2Fold,\n"
+    "  -rnaseqStrand <+|-|both> RNA-seq strand counted, relative to the TSS (+)\n"
+    "  -noFilterRNA            use RNA-seq for stability only, not as a filter\n"
+    "                          (with -homerCompat neither of these two has any\n"
+    "                          effect, as in HOMER)\n"
+    "  -minDistDiff <#>        warn below this CDF difference (default 0.15)\n"
     "  -cpu <#>                threads, one chromosome each (default 1); the\n"
     "                          output does not depend on it\n"
-    "  -minDistDiff, -noFilterRNA, -rnaseqStrand, -metagene (without -gtf)\n"
-    "                          accepted; without -rna they only change the\n"
-    "                          report or have no effect, as in HOMER\n"
+    "  -metagene               accepted without -gtf, with no effect as in HOMER\n"
     "\n"
-    "Not supported yet: -rna, -metagene with -gtf, HOMER genome names and\n"
-    "FASTA directories.\n");
+    "Not supported yet: -metagene with -gtf, HOMER genome names and FASTA\n"
+    "directories.\n");
 }
 
 // annotatePeaks.pl -d, i.e. getPeakTags ----------------------------------------
@@ -109,6 +117,7 @@ typedef struct {
   const tss_result_t *res;
   window_t *const *win;
   int nwin;
+  int mode;           // -rnaseqStrand for the RNA-seq directory
   double **out;
   const int *order, *first;
   tss_peak_t *reg;
@@ -153,13 +162,14 @@ static void quantify_chr(void *arg, int c, int worker) {
     }
     for (int k = 0; k < m; k++) reg[k].pid = idx[k];
     for (int t = 0; t < 3; t++) tss_sort_chr(arr, m);
-    tss_count_tags(arr, m, ct);
+    tss_count_tags_strand(arr, m, ct, q->mode);
     for (int k = 0; k < m; k++) q->out[w][arr[k]->pid] = arr[k]->cnt;
   }
 }
 
 static void quantify(const tagdir_t *dir, const tss_result_t *res,
-    const tagdir_t *cs, window_t *const *win, int nwin, double **out) {
+    const tagdir_t *cs, window_t *const *win, int nwin, int mode,
+    double **out) {
   int n = res->npeaks;
   int *order = xmalloc(sizeof(int) * (n ? n : 1));
   int *first = xcalloc(cs->nchr + 1, sizeof(int));
@@ -174,7 +184,7 @@ static void quantify(const tagdir_t *dir, const tss_result_t *res,
     for (int i = 0; i < n; i++) out[w][i] = 0.0;
   }
   int nw = pool_workers(cs->nchr);
-  quant_job_t q = {dir, cs, res, win, nwin, out, order, first,
+  quant_job_t q = {dir, cs, res, win, nwin, mode, out, order, first,
     xcalloc(n ? n : 1, sizeof(tss_peak_t)),
     xmalloc(sizeof(tss_peak_t *) * (n ? n : 1)),
     xmalloc(sizeof(int) * (n ? n : 1)),
@@ -197,15 +207,17 @@ static void quantify(const tagdir_t *dir, const tss_result_t *res,
 // Main -----------------------------------------------------------------------
 
 typedef struct {
-  char cs[48], in[48];          // csRNA, csRNAinput
-  char rcs[48], rin[48];        // rev-csRNA, rev-csRNAinput
-  char fold[40], revfold[40];
-  double foldv;                 // unrounded, as Perl compares it
+  char cs[48], in[48], rna[48]; // csRNA, csRNAinput, RNAseq
+  char rcs[48], rin[48], rrna[48];  // rev-csRNA, rev-csRNAinput, rev-RNA
+  char stable[48];              // stableRNA
+  char fold[40], revfold[40], rfold[40], sfold[40];
+  double foldv, rfoldv;         // unrounded, as Perl compares them
   double csv, rcsv;             // normalized counts as used in comparisons
+  double stablev, rrnav;
   int has_rev;
   int good;
   char status[32];
-  int bi;
+  int bi, is_stable;
   char re[4];
   int distal;
 } row_t;
@@ -286,6 +298,9 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   o.stable = "2";
   o.bi = "2";
   o.maxinput = "30000000000";   // 3e10 as Perl prints it
+  o.maxrna = "30000000000";
+  o.mindistdiff = "0.15";
+  o.rnastrand = "+";
 
   // As in findcsRNATSS.pl, a value is the next argument whatever it is.
   for (int i = 2; i < argc; i++) {
@@ -309,18 +324,15 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     else if (strcmp(a, "-dist") == 0) dst = &o.dist;
     else if (strcmp(a, "-stableThreshold") == 0) dst = &o.stable;
     else if (strcmp(a, "-maxInputLog2Fold") == 0) dst = &o.maxinput;
+    else if (strcmp(a, "-maxRNALog2Fold") == 0) dst = &o.maxrna;
+    else if (strcmp(a, "-minDistDiff") == 0) dst = &o.mindistdiff;
+    else if (strcmp(a, "-rnaseqStrand") == 0) dst = &o.rnastrand;
     if (dst != NULL) {
       if (i + 1 >= argc) quit("Missing value for %s", a);
       *dst = argv[++i];
       continue;
     }
-    // -maxRNALog2Fold and -rnaseqStrand need -rna, -minDistDiff only changes
-    // a warning, and the Perl script never acts on -noFilterRNA.
-    if (strcmp(a, "-minDistDiff") == 0 || strcmp(a, "-maxRNALog2Fold") == 0 ||
-        strcmp(a, "-rnaseqStrand") == 0) {
-      if (i + 1 >= argc) quit("Missing value for %s", a);
-      i++;
-    } else if (strcmp(a, "-cpu") == 0) {
+    if (strcmp(a, "-cpu") == 0) {
       if (i + 1 >= argc) quit("Missing value for %s", a);
       pool_set_threads(argv[++i]);
     } else if (strcmp(a, "-fisherExact") == 0) {
@@ -330,6 +342,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     } else if (strcmp(a, "-metagene") == 0) {
       o.metagene = 1;
     } else if (strcmp(a, "-noFilterRNA") == 0) {
+      o.nofilter = 1;
     } else if (strcmp(a, "-homerCompat") == 0) {
       o.homer_compat = 1;
     } else if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) {
@@ -348,7 +361,6 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     }
     if (o.metagene) quit("-metagene is not supported yet");
   }
-  if (o.rnadir != NULL) quit("-rna is not supported yet");
   const char *fasta = NULL;
   if (strcmp(o.genome, "none") != 0 && o.genome[0] != '\0') {
     struct stat st;
@@ -365,6 +377,16 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     fasta = o.genome;
   }
   int have_input = o.inputdir != NULL && o.inputdir[0] != '\0';
+  int have_rna = o.rnadir != NULL && o.rnadir[0] != '\0';
+  // findcsRNATSS.pl reads -rnaseqStrand but never uses it, and sets
+  // $noFilterRNA to 0 for -noFilterRNA (line 176).
+  int rna_mode = TSS_STRAND_SAME;
+  int nofilter = o.nofilter && fixed(FIX_RNAOPTS) && have_rna;
+  if (fixed(FIX_RNAOPTS)) {
+    if (strcmp(o.rnastrand, "-") == 0) rna_mode = TSS_STRAND_OPPOSITE;
+    else if (strcmp(o.rnastrand, "both") == 0) rna_mode = TSS_STRAND_BOTH;
+    else if (strcmp(o.rnastrand, "+") != 0) quit("-rnaseqStrand must be +, - or both");
+  }
 
   // findPeaks "$tagDir" -style tss -L $localFold -size $tssSize
   // -ntagThreshold $tagThreshold $minDist
@@ -378,6 +400,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
 
   tagdir_t *td = tagdir_open(o.tagdir);
   tagdir_t *ti = have_input ? tagdir_open(o.inputdir) : NULL;
+  tagdir_t *tr = have_rna ? tagdir_open(o.rnadir) : NULL;
   tss_result_t res;
   debug_mark("start");
   tss_cluster_run(&res, &tp, td);
@@ -390,8 +413,17 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   adjust_t sense = adjust_spec("150", "-size");
   adjust_t anti = adjust_spec(o.antisense, "-antisenseRegion");
   int half_sense = SENSE_SIZE_TSS / 2;
+  // RNA-seq: just upstream (-rnaRegion) and over the transcript
+  // (-senseRegion), counted whole like the antisense window.
+  adjust_t up = {0}, stab = {0};
+  if (have_rna) {
+    up = adjust_spec(o.rnaregion, "-rnaRegion");
+    stab = adjust_spec(o.sense, "-senseRegion");
+  }
   window_t *wsense = xmalloc(sizeof(window_t) * (n ? n : 1));
   window_t *wanti = xmalloc(sizeof(window_t) * (n ? n : 1));
+  window_t *wup = xmalloc(sizeof(window_t) * (n ? n : 1));
+  window_t *wstab = xmalloc(sizeof(window_t) * (n ? n : 1));
   for (int i = 0; i < n; i++) {
     const tss_peak_t *p = &res.peaks[i];
     int minus = p->strand == 1;
@@ -410,23 +442,42 @@ int cmd_call(int argc, char **argv, const char *cmd) {
       wanti[i].strand = minus ? 0 : 1;
       wanti[i].keep = s >= 0 || fixed(FIX_NEGSTART);
     }
+    const adjust_t *rw[2] = {&up, &stab};
+    window_t *ww[2] = {wup, wstab};
+    for (int k = 0; k < 2; k++) {
+      ww[k][i].keep = 0;
+      if (!have_rna || !rw[k]->ok) continue;
+      adjust_region(rw[k], p->start, p->end, minus, &s, &e);
+      ww[k][i].start = (int)s;
+      ww[k][i].end = (int)e;
+      ww[k][i].strand = minus ? 1 : 0;
+      ww[k][i].keep = s >= 0 || fixed(FIX_NEGSTART);
+    }
   }
 
-  window_t *wins[2] = {wsense, wanti};
-  double *cs_counts[2], *in_counts[2];
-  for (int w = 0; w < 2; w++) {
-    cs_counts[w] = xmalloc(sizeof(double) * (n ? n : 1));
-    in_counts[w] = xmalloc(sizeof(double) * (n ? n : 1));
+  // Windows: sense, antisense, then for RNA-seq upstream and stable.
+  // csRNA is counted in the stable window too (line 948).
+  window_t *wins[4] = {wsense, wanti, wup, wstab};
+  window_t *cswins[3] = {wsense, wanti, wstab};
+  double *cs_counts[3], *in_counts[2], *rna_counts[4];
+  for (int w = 0; w < 4; w++) {
+    if (w < 3) cs_counts[w] = xmalloc(sizeof(double) * (n ? n : 1));
+    if (w < 2) in_counts[w] = xmalloc(sizeof(double) * (n ? n : 1));
+    rna_counts[w] = xmalloc(sizeof(double) * (n ? n : 1));
   }
-  quantify(td, &res, td, wins, 2, cs_counts);
+  quantify(td, &res, td, cswins, tr ? 3 : 2, TSS_STRAND_SAME, cs_counts);
   debug_mark("csRNA counts");
-  if (ti) quantify(ti, &res, td, wins, 2, in_counts);
+  if (ti) quantify(ti, &res, td, wins, 2, TSS_STRAND_SAME, in_counts);
   debug_mark("input counts");
+  if (tr) quantify(tr, &res, td, wins, 4, rna_mode, rna_counts);
+  debug_mark("RNA-seq counts");
 
   char *cs_total = perl_tag_total(o.tagdir);
   char *in_total = ti ? perl_tag_total(o.inputdir) : NULL;
+  char *rna_total = tr ? perl_tag_total(o.rnadir) : NULL;
   double cs_tot = perl_num(cs_total);
   double in_tot = in_total ? perl_num(in_total) : 0;
+  double rna_tot = rna_total ? perl_num(rna_total) : 0;
 
   double pc = perl_num(o.pseudo);
   // With zero counts and no pseudo count the log2 ratio is undefined, and
@@ -438,9 +489,10 @@ int cmd_call(int argc, char **argv, const char *cmd) {
 
   row_t *rows = xcalloc(n ? n : 1, sizeof(row_t));
   int noverinput = 0, noverrna = 0, noverboth = 0, nbi = 0, ndistal = 0;
-  int ncodes_uu = 0, ncodes_u = 0;
-  // The input fold (findcsRNATSS.pl line 360) and the antisense ratio (line
-  // 994) can both die before any output exists.
+  int nstable = 0;
+  int ncodes[6] = {0};   // SS, SU, S, US, UU, U
+  // The folds (findcsRNATSS.pl lines 360 and 363, 911, 948) and the
+  // antisense ratio (line 994) can all die before any output exists.
   for (int i = 0; i < n; i++) {
     row_t *r = &rows[i];
     r->csv = normalized_count(r->cs, sizeof(r->cs), cs_counts[0][i], cs_tot);
@@ -451,6 +503,21 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     } else {
       snprintf(r->in, sizeof(r->in), "na");
       snprintf(r->fold, sizeof(r->fold), "na");
+    }
+    // Until the windows below replace them, RNAseq and stableRNA are the
+    // RNA-seq count of the 150 bp window, and Log2Ratio vs. stableRNA is
+    // empty (lines 357-364).
+    r->sfold[0] = '\0';
+    if (tr) {
+      double rv = normalized_count(r->rna, sizeof(r->rna), rna_counts[0][i], rna_tot);
+      r->rfoldv = perl_log2_ratio(r->csv, rv, pc, 363);
+      perl_fmt(r->rfoldv, r->rfold, sizeof(r->rfold));
+      snprintf(r->stable, sizeof(r->stable), "%s", r->rna);
+      r->stablev = rv;
+    } else {
+      snprintf(r->rna, sizeof(r->rna), "na");
+      snprintf(r->rfold, sizeof(r->rfold), "na");
+      snprintf(r->stable, sizeof(r->stable), "na");
     }
   }
 
@@ -464,8 +531,13 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     ao.fasta = fasta;
     ao.cs = td;
     ao.in = ti;
+    ao.rna = tr;
     ao.cs_total = cs_total;
     ao.in_total = in_total;
+    ao.rna_total = rna_total;
+    ao.rnaregion = o.rnaregion;
+    ao.rna_mode = rna_mode;
+    ao.min_dist_diff = perl_num(o.mindistdiff);
     ao.include_single = o.include_single;
     ao.fisher = o.fisher;
     ao.pc = pc;
@@ -489,7 +561,42 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     input_thresh = perl_num(o.deflog2);
     snprintf(thresh_str, sizeof(thresh_str), "%s", o.deflog2);
   }
+  // $rnaThresh in the same way (lines 854-872)
+  char rthresh_str[64];
+  double rna_thresh = NA_THRESH;
+  perl_fmt(NA_THRESH, rthresh_str, sizeof(rthresh_str));
+  if (ann.have_rthresh) {
+    rna_thresh = ann.rthresh;
+    perl_fmt(ann.rthresh, rthresh_str, sizeof(rthresh_str));
+  }
+  if (o.gtf != NULL && rna_thresh > perl_num(o.maxrna)) {
+    rna_thresh = perl_num(o.maxrna);
+    snprintf(rthresh_str, sizeof(rthresh_str), "%s", o.maxrna);
+  }
+  if (rna_thresh < -1e9 && have_rna) {
+    rna_thresh = perl_num(o.deflog2);
+    snprintf(rthresh_str, sizeof(rthresh_str), "%s", o.deflog2);
+  }
   double dist_thresh = perl_num(o.dist);
+  double stable_thresh = perl_num(o.stable);
+
+  // RNA-seq just upstream, then over the transcript (lines 875-951). A
+  // window bed2pos.pl drops leaves the earlier values in place.
+  for (int i = 0; tr && i < n; i++) {
+    row_t *r = &rows[i];
+    if (!wup[i].keep) continue;
+    double rv = normalized_count(r->rna, sizeof(r->rna), rna_counts[2][i], rna_tot);
+    r->rfoldv = perl_log2_ratio(r->csv, rv, pc, 911);
+    perl_fmt(r->rfoldv, r->rfold, sizeof(r->rfold));
+  }
+  for (int i = 0; tr && i < n; i++) {
+    row_t *r = &rows[i];
+    if (!wstab[i].keep) continue;
+    char tmp[48];
+    double cv = normalized_count(tmp, sizeof(tmp), cs_counts[2][i], cs_tot);
+    r->stablev = normalized_count(r->stable, sizeof(r->stable), rna_counts[3][i], rna_tot);
+    perl_fmt(perl_log2_ratio(r->stablev, cv, pc, 948), r->sfold, sizeof(r->sfold));
+  }
 
   for (int i = 0; i < n; i++) {
     row_t *r = &rows[i];
@@ -500,6 +607,11 @@ int cmd_call(int argc, char **argv, const char *cmd) {
       normalized_count(r->rin, sizeof(r->rin), in_counts[1][i], in_tot);
     } else {
       snprintf(r->rin, sizeof(r->rin), "na");
+    }
+    if (tr) {
+      r->rrnav = normalized_count(r->rrna, sizeof(r->rrna), rna_counts[1][i], rna_tot);
+    } else {
+      snprintf(r->rrna, sizeof(r->rrna), "na");
     }
     perl_fmt(perl_log2_ratio(r->csv, r->rcsv, pc, 994),
         r->revfold, sizeof(r->revfold));
@@ -515,7 +627,13 @@ int cmd_call(int argc, char **argv, const char *cmd) {
       good = 0;
       strcat(r->status, "-overInput");
     }
-    noverrna++;   // no RNA-seq: the RNA fold is always 'na'
+    // -noFilterRNA: HOMER's own code for it sets the threshold to -1e9.
+    if (!tr || nofilter || r->rfoldv > rna_thresh) {
+      noverrna++;
+    } else {
+      good = 0;
+      strcat(r->status, "-overRNA");
+    }
     if (good) {
       noverboth++;
       snprintf(r->status, sizeof(r->status), "valid");
@@ -524,16 +642,18 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     r->distal = o.gtf == NULL || !ann.rows[i].has_dist ||
         labs(ann.rows[i].dist) > dist_thresh;
     if (good && r->distal) ndistal++;
-    // Without RNA-seq every cluster is unstable (U), and a bidirectional one
-    // gets a second U because its antisense RNA level is 'na'.
+    // Without RNA-seq every cluster is unstable (U), and so is the
+    // antisense side of a bidirectional one.
+    r->is_stable = tr && r->stablev > stable_thresh;
     r->bi = r->has_rev && r->rcsv > bi_thresh;
-    snprintf(r->re, sizeof(r->re), r->bi ? "UU" : "U");
+    snprintf(r->re, sizeof(r->re), "%s%s", r->is_stable ? "S" : "U",
+        !r->bi ? "" : tr && r->rrnav > stable_thresh ? "S" : "U");
     if (good) {
-      if (r->bi) {
-        nbi++;
-        ncodes_uu++;
-      } else {
-        ncodes_u++;
+      if (r->bi) nbi++;
+      if (r->is_stable) nstable++;
+      const char *codes[] = {"SS", "SU", "S", "US", "UU", "U"};
+      for (int k = 0; k < 6; k++) {
+        if (strcmp(r->re, codes[k]) == 0) ncodes[k]++;
       }
     }
   }
@@ -565,10 +685,11 @@ int cmd_call(int argc, char **argv, const char *cmd) {
       const annot_row_t *a = o.gtf != NULL ? &ann.rows[i] : NULL;
       fprintf(fp, "TSS-%s:%d-%d,%c\t%s\t%d\t%d\t%c\t%s\t%.3f", chr, p->start,
           p->end, dir, chr, p->start, p->end, dir, vbuf, p->focus_ratio);
-      fprintf(fp, "\t%s\t%s\tna\t%s\t%s\t%s\tna\tna\t", r->cs, r->in,
-          a ? a->ann : "other", a ? a->anngene : "na", r->fold);
+      fprintf(fp, "\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", r->cs, r->in,
+          r->rna, a ? a->ann : "other", a ? a->anngene : "na", r->fold,
+          r->rfold, r->stable, r->sfold);
       if (r->has_rev) {
-        fprintf(fp, "\t%s\t%s\tna\t%s", r->rcs, r->rin, r->revfold);
+        fprintf(fp, "\t%s\t%s\t%s\t%s", r->rcs, r->rin, r->rrna, r->revfold);
       } else {
         fprintf(fp, "\tna\tna\tna\tna");
       }
@@ -579,8 +700,9 @@ int cmd_call(int argc, char **argv, const char *cmd) {
       } else {
         fprintf(fp, "\t\tNA\t\tNA\t");
       }
-      fprintf(fp, "\t%s\t%s\tunstable\t%s\t%s\t%s\t%s\n", r->status,
+      fprintf(fp, "\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r->status,
           r->distal ? "distal" : "proximal",
+          r->is_stable ? "stable" : "unstable",
           r->bi ? "bidirectional" : "unidirectional", r->re,
           a ? a->dist2donor : "", a ? a->donor : "");
     }
@@ -594,6 +716,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   fprintf(fs, "cmd = %s\n\n", cmd);
   fprintf(fs, "Total csRNA reads: %s (%s)\n", cs_total, o.tagdir);
   if (ti) fprintf(fs, "Total input reads: %s (%s)\n", in_total, o.inputdir);
+  if (tr) fprintf(fs, "Total rna reads: %s (%s)\n", rna_total, o.rnadir);
   int ntss = noverboth;
   fprintf(fs, "\ntotal putative TSS clusters\t%d\n", n);
   fprintf(fs, "Valid TSS clusters\t%d\n", ntss);
@@ -609,12 +732,12 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   // Percentages of the valid clusters; NA when there are none.
   char pct[32];
   fprintf(fs, "\nFraction Promoter-Distal TSS clusters: %s\n", percent(pct, ndistal, ntss));
-  fprintf(fs, "Fraction of stable transcript TSS clusters: %s\n", percent(pct, 0, ntss));
+  fprintf(fs, "Fraction of stable transcript TSS clusters: %s\n", percent(pct, nstable, ntss));
   fprintf(fs, "Fraction of bidirectional TSS clusters: %s\n", percent(pct, nbi, ntss));
   fprintf(fs, "Regulatory Element Configurations of each TSS cluster:\n");
   const char *codes[] = {"SS", "SU", "S", "US", "UU", "U"};
   for (int k = 0; k < 6; k++) {
-    int v = k == 4 ? ncodes_uu : k == 5 ? ncodes_u : 0;
+    int v = ncodes[k];
     fprintf(fs, "\t%s: %d (%s)\n", codes[k], v, percent(pct, v, ntss));
   }
   char nb[64];
@@ -625,10 +748,12 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   fprintf(fs, "\tTotal TP (tss) regions: %d\n", ann.ntp);
   fprintf(fs, "\tTotal FP (exon) regions: %d\n", ann.nfp);
   fprintf(fs, "\nvs. RNA-seq (-rna):\n");
-  fprintf(fs, "\tlog2 fold vs. rna: %s\n", perl_fmt(NA_THRESH, nb, sizeof(nb)));
-  fprintf(fs, "\tMaximum CDF difference: %s\n", perl_fmt(NA_THRESH, nb, sizeof(nb)));
-  fprintf(fs, "\tTotal TP (tss) regions: 0\n");
-  fprintf(fs, "\tTotal FP (exon) regions: 0\n");
+  fprintf(fs, "\tlog2 fold vs. rna: %s\n", rthresh_str);
+  fprintf(fs, "\tMaximum CDF difference: %s\n",
+      perl_fmt(ann.have_rthresh ? ann.rmaxdiff : NA_THRESH, nb, sizeof(nb)));
+  fprintf(fs, "\tTotal TP (tss) regions: %d\n", ann.ntp_rna);
+  fprintf(fs, "\tTotal FP (exon) regions: %d\n", ann.nfp_rna);
+  if (nofilter) fprintf(fs, "\tRNA-seq was not used to filter putative TSS clusters\n");
   fprintf(fs, "Normalized tag threshold used for initial TSS cluster calls: %s\n", o.ntag);
   fprintf(fs, "\nRead threshold for input/RNA distribution: %s\n", MIN_CSRNA_RATIO);
   fprintf(fs, "Thresholds for enrichment over input and rna determined by%s\n",
@@ -692,16 +817,21 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   free(stats_path);
   free(rows);
   if (o.gtf != NULL) annot_free(&ann, n);
-  for (int w = 0; w < 2; w++) {
-    free(cs_counts[w]);
-    free(in_counts[w]);
+  for (int w = 0; w < 4; w++) {
+    if (w < 3) free(cs_counts[w]);
+    if (w < 2) free(in_counts[w]);
+    free(rna_counts[w]);
   }
   free(wsense);
   free(wanti);
+  free(wup);
+  free(wstab);
   free(cs_total);
   free(in_total);
+  free(rna_total);
   tss_result_free(&res);
   tagdir_free(td);
   tagdir_free(ti);
+  tagdir_free(tr);
   return EXIT_SUCCESS;
 }

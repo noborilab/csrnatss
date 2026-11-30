@@ -857,44 +857,61 @@ static int cmp_print(const void *a, const void *b) {
   return 0;
 }
 
-// Runs fn on each chromosome of a region library in parallel, with that
-// chromosome's tags from td (ct is NULL if td lacks the chromosome). Each
-// call changes only its own chromosome's regions.
+// Runs fn on each chromosome of one or more region libraries in parallel,
+// with that chromosome's tags from td, loaded once for all of them (ct is
+// NULL if td lacks the chromosome). Each call changes only its own
+// chromosome's regions.
+typedef void (*lib_fn_t)(tss_peak_t **arr, int m, const chrtags_t *ct,
+    void *data);
+
 typedef struct {
-  plib_t *L;
+  plib_t **L;
+  int nl;
   const tagdir_t *td;
-  void (*fn)(tss_peak_t **arr, int m, const chrtags_t *ct, void *data);
-  void *data;
+  lib_fn_t fn;
+  void **data;
   chrtags_t *ct;      // one per thread
 } lib_job_t;
 
 static void lib_chr(void *arg, int c, int worker) {
   lib_job_t *j = arg;
-  tss_peak_t **arr = j->L->arr + j->L->first[c];
-  int m = j->L->first[c + 1] - j->L->first[c];
-  if (m == 0) return;
-  int k = tagdir_find(j->td, chrnames[c]);
   const chrtags_t *ct = NULL;
-  if (k >= 0) {
-    tagdir_load_chr(j->td, k, &j->ct[worker]);
-    ct = &j->ct[worker];
+  int loaded = 0;
+  for (int l = 0; l < j->nl; l++) {
+    tss_peak_t **arr = j->L[l]->arr + j->L[l]->first[c];
+    int m = j->L[l]->first[c + 1] - j->L[l]->first[c];
+    if (m == 0) continue;
+    if (!loaded) {
+      loaded = 1;
+      int k = tagdir_find(j->td, chrnames[c]);
+      if (k >= 0) {
+        tagdir_load_chr(j->td, k, &j->ct[worker]);
+        ct = &j->ct[worker];
+      }
+    }
+    j->fn(arr, m, ct, j->data[l]);
   }
-  j->fn(arr, m, ct, j->data);
 }
 
-static void lib_for_chr(plib_t *L, const tagdir_t *td,
-    void (*fn)(tss_peak_t **arr, int m, const chrtags_t *ct, void *data),
-    void *data) {
-  int nw = pool_workers(L->nchr);
-  lib_job_t j = {L, td, fn, data, xcalloc(nw, sizeof(chrtags_t))};
-  long *weight = xmalloc(sizeof(long) * (L->nchr ? L->nchr : 1));
-  for (int c = 0; c < L->nchr; c++) weight[c] = L->first[c + 1] - L->first[c];
-  int *order = pool_order(weight, L->nchr);
-  pool_for(L->nchr, order, lib_chr, &j);
+static void libs_for_chr(plib_t **L, int nl, const tagdir_t *td, lib_fn_t fn,
+    void **data) {
+  int nchr = L[0]->nchr;
+  int nw = pool_workers(nchr);
+  lib_job_t j = {L, nl, td, fn, data, xcalloc(nw, sizeof(chrtags_t))};
+  long *weight = xcalloc(nchr ? nchr : 1, sizeof(long));
+  for (int l = 0; l < nl; l++) {
+    for (int c = 0; c < nchr; c++) weight[c] += L[l]->first[c + 1] - L[l]->first[c];
+  }
+  int *order = pool_order(weight, nchr);
+  pool_for(nchr, order, lib_chr, &j);
   for (int w = 0; w < nw; w++) chrtags_free(&j.ct[w]);
   free(j.ct);
   free(weight);
   free(order);
+}
+
+static void lib_for_chr(plib_t *L, const tagdir_t *td, lib_fn_t fn, void *data) {
+  libs_for_chr(&L, 1, td, fn, &data);
 }
 
 static void center_chr(tss_peak_t **arr, int m, const chrtags_t *ct,
@@ -955,29 +972,56 @@ static void center_regions(const regv_t *in, const tagdir_t *td, regv_t *out) {
   plib_free(&L);
 }
 
+typedef struct {
+  double *out;
+  int mode;
+} count_job_t;
+
 static void count_chr(tss_peak_t **arr, int m, const chrtags_t *ct,
     void *data) {
-  double *out = data;
+  count_job_t *j = data;
   // The two setPeakTagSize sorts after the one in plib_build()
   tss_sort_chr(arr, m);
   tss_sort_chr(arr, m);
   if (ct == NULL) return;
-  tss_count_tags(arr, m, ct);
-  for (int i = 0; i < m; i++) out[arr[i]->pid] = arr[i]->cnt;
+  tss_count_tags_strand(arr, m, ct, j->mode);
+  for (int i = 0; i < m; i++) j->out[arr[i]->pid] = arr[i]->cnt;
 }
 
-// getPeakTags counts, as in quantify() in callcs.c
-static void count_regions(const regv_t *v, const tagdir_t *td, double *out) {
-  plib_t L;
-  plib_build(&L, v);
-  for (int i = 0; i < L.n; i++) {
-    tss_peak_t *p = &L.pk[i];
-    p->tag_start = p->ref_pos - 75;
-    p->tag_end = p->ref_pos + 75;
-    out[i] = 0.0;
+// getPeakTags counts, as in quantify() in callcs.c, over 150 bp around the
+// centre (annotatePeaks.pl -size 150) or the whole region (-size given), for
+// several region sets at once (nv of them, sharing each chromosome's tags)
+static void count_regions_n(const regv_t *const *v, int nv, const tagdir_t *td,
+    const int *given, int mode, double **out) {
+  plib_t *L = xmalloc(sizeof(plib_t) * nv);
+  plib_t **Lp = xmalloc(sizeof(plib_t *) * nv);
+  count_job_t *j = xmalloc(sizeof(count_job_t) * nv);
+  void **data = xmalloc(sizeof(void *) * nv);
+  for (int k = 0; k < nv; k++) {
+    plib_build(&L[k], v[k]);
+    for (int i = 0; i < L[k].n; i++) {
+      tss_peak_t *p = &L[k].pk[i];
+      if (!given[k]) {
+        p->tag_start = p->ref_pos - 75;
+        p->tag_end = p->ref_pos + 75;
+      }
+      out[k][i] = 0.0;
+    }
+    Lp[k] = &L[k];
+    j[k] = (count_job_t){out[k], mode};
+    data[k] = &j[k];
   }
-  lib_for_chr(&L, td, count_chr, out);
-  plib_free(&L);
+  libs_for_chr(Lp, nv, td, count_chr, data);
+  for (int k = 0; k < nv; k++) plib_free(&L[k]);
+  free(L);
+  free(Lp);
+  free(j);
+  free(data);
+}
+
+static void count_regions(const regv_t *v, const tagdir_t *td, int given,
+    int mode, double *out) {
+  count_regions_n(&v, 1, td, &given, mode, &out);
 }
 
 // Statistics.pm ---------------------------------------------------------------
@@ -1105,6 +1149,66 @@ static void junc_add(void *data, const seq_region_t *r, const char *seq) {
   free(j->seqs[k]);
   j->seqs[k] = strdup(seq);
   free(id);
+}
+
+// The threshold with the largest TSS-minus-exon CDF difference, or the
+// smallest hypergeometric p-value with -fisherExact, written to
+// <prefix>.inputDistribution.txt or .rnaDistribution.txt (lines 725-866).
+// The RNA-seq loop counts an exon fold equal to a TSS fold as above it and
+// the input loop does not.
+static void cdf_threshold(double *tss, int nx, double *ex, int ny, int rna,
+    const annot_opts_t *o, const char *what, double *thresh_out,
+    double *diff_out) {
+  qsort(tss, nx, sizeof(double), cmp_desc);
+  qsort(ex, ny, sizeof(double), cmp_desc);
+  size_t plen = strlen(o->prefix) + 32;
+  char *path = xmalloc(plen);
+  snprintf(path, plen, "%s.%sDistribution.txt", o->prefix, what);
+  FILE *fd = fopen(path, "w");
+  if (fd == NULL) quit("Could not open %s for writing", path);
+  fprintf(fd, "%s log2 ratio\tTSS CDF\tExon CDF\tDifference\tHGpvalue\n",
+      rna ? "csRNA/RNA" : "csRNA/input");
+  int j = 0;
+  double maxdiff = -1, minp = 1, thresh = 0;
+  long N = nx + ny;
+  char b1[40], b2[40], b3[40], b4[40], b5[40];
+  for (int i = 0; i < nx; i++) {
+    if (i + 1 < nx && tss[i] - tss[i + 1] < EPS) continue;
+    while (j < ny && (rna ? ex[j] + EPS >= tss[i] : ex[j] + EPS > tss[i])) j++;
+    double fx = (double)(i + 1) / nx;
+    double fy = (double)j / ny;
+    double diff = fx - fy;
+    if (o->fisher) {
+      double p = loghypergeo(N, nx, i + 1 + j, i + 1);
+      if (p < minp) {
+        minp = p;
+        thresh = tss[i];
+      }
+      perl_fmt(p, b5, sizeof(b5));
+    } else {
+      if (diff > maxdiff) {
+        maxdiff = diff;
+        thresh = tss[i];
+      }
+      snprintf(b5, sizeof(b5), "NA");
+    }
+    fprintf(fd, "%s\t%s\t%s\t%s\t%s\n", perl_fmt(tss[i], b1, sizeof(b1)),
+        perl_fmt(fx, b2, sizeof(b2)), perl_fmt(fy, b3, sizeof(b3)),
+        perl_fmt(diff, b4, sizeof(b4)), b5);
+  }
+  if (fclose(fd) != 0) quit("Error writing %s", path);
+  free(path);
+  fprintf(stderr, "\n\tMaxDiff(%s) = %s\n", what, perl_fmt(maxdiff, b1, sizeof(b1)));
+  if (o->fisher) {
+    fprintf(stderr, "\n\t%s(%s) = %s\n", rna ? "MinPvalue" : "MinP", what,
+        perl_fmt(minp, b1, sizeof(b1)));
+  }
+  fprintf(stderr, "\tThreshold(%s) = %s\n\n", what, perl_fmt(thresh, b1, sizeof(b1)));
+  if (maxdiff < o->min_dist_diff) {
+    fprintf(stderr, "\tDifference in distributions is very small - be careful! (vs. %s)\n", what);
+  }
+  *thresh_out = thresh;
+  *diff_out = o->fisher ? minp : maxdiff;
 }
 
 // Set CSRNATSS_DEBUG_DIR to dump intermediate region sets as peak files.
@@ -1369,8 +1473,8 @@ void annot_run(const annot_opts_t *o, const tss_result_t *res,
   free(g.cls);
   g.cls = NULL;
 
-  // True and false positives, findcsRNATSS.pl lines 566-725
-  if (o->in != NULL) {
+  // True and false positives, findcsRNATSS.pl lines 566-866
+  if (o->in != NULL || o->rna != NULL) {
     regv_t tpc, fpc, fm;
     center_regions(&tp, o->cs, &tpc);
     center_regions(&fp, o->cs, &fpc);
@@ -1394,20 +1498,26 @@ void annot_run(const annot_opts_t *o, const tss_result_t *res,
     hit[0] = xmalloc(sizeof(int) * (fpc.n ? fpc.n : 1));
     hit[1] = xmalloc(sizeof(int) * (fpc.n ? fpc.n : 1));
     cobound(&ref, sp, 2, 400, hit);
-    // %tpfpdata
-    strmap_t cls;
-    strmap_init(&cls, tpc.n + fpc.n + 16);
+    // %tpfpdata: one entry per name, a later TP replacing an FP
+    strmap_t ids;
+    strmap_init(&ids, tpc.n + fpc.n + 16);
+    int nids = 0;
+    char *istp = xcalloc(tpc.n + fpc.n + 1, 1);
     regv_t co0;
     memset(&co0, 0, sizeof(co0));
     for (int i = 0; i < fpc.n; i++) {
       if (hit[0][i] < 0 && hit[1][i] < 0) {
-        strmap_put(&cls, fpc.r[i].name, 0);
+        if (strmap_get(&ids, fpc.r[i].name) < 0) strmap_put(&ids, fpc.r[i].name, nids++);
         regv_add(&co0, fpc.r[i].name, fpc.r[i].chr, fpc.r[i].s, fpc.r[i].e, fpc.r[i].strand);
       }
     }
     debug_dump("co0", &co0);
     regv_free(&co0);
-    for (int i = 0; i < tpc.n; i++) strmap_put(&cls, tpc.r[i].name, 1);
+    for (int i = 0; i < tpc.n; i++) {
+      int k = strmap_get(&ids, tpc.r[i].name);
+      if (k < 0) strmap_put(&ids, tpc.r[i].name, k = nids++);
+      istp[k] = 1;
+    }
     plib_free(&ref);
     plib_free(&s1);
     plib_free(&s2);
@@ -1419,95 +1529,128 @@ void annot_run(const annot_opts_t *o, const tss_result_t *res,
     memset(&cat, 0, sizeof(cat));
     regv_append(&cat, &tpc);
     regv_append(&cat, &fpc);
-    bed2pos_unique(&cat, &uniq);
-    regv_free(&cat);
     regv_free(&tpc);
     regv_free(&fpc);
+    bed2pos_unique(&cat, &uniq);
     adjopts_t a150 = adj_size("150");
     adjust(&uniq, &sized, &a150);
     regv_free(&uniq);
-    double *ccs = xmalloc(sizeof(double) * (sized.n ? sized.n : 1));
-    double *cin = xmalloc(sizeof(double) * (sized.n ? sized.n : 1));
+    int ns = sized.n ? sized.n : 1;
+    double *ccs = xmalloc(sizeof(double) * ns);
+    double *cin = xmalloc(sizeof(double) * ns);
+    double *crna = xmalloc(sizeof(double) * ns);
     debug_mark("fp cobound");
-    count_regions(&sized, o->cs, ccs);
-    count_regions(&sized, o->in, cin);
-    debug_mark("counted");
-    double cs_tot = perl_num(o->cs_total), in_tot = perl_num(o->in_total);
-    double *tss = xmalloc(sizeof(double) * (sized.n ? sized.n : 1));
-    double *ex = xmalloc(sizeof(double) * (sized.n ? sized.n : 1));
-    int nx = 0, ny = 0;
-    char bcs[64], bin[64];
-    // The fold can die before the read threshold is checked.
-    for (int i = 0; i < sized.n; i++) {
-      int c = strmap_get(&cls, sized.r[i].name);
-      if (c < 0) continue;
-      double vcs = normalized_count(bcs, sizeof(bcs), ccs[i], cs_tot);
-      double vin = normalized_count(bin, sizeof(bin), cin[i], in_tot);
-      double fold = perl_log2_ratio(vcs, vin, o->pc, 699);
-      if (vcs + vin < MIN_CSRNA_RATIO) continue;
-      if (c == 1) tss[nx++] = fold;
-      else ex[ny++] = fold;
-    }
-    qsort(tss, nx, sizeof(double), cmp_desc);
-    qsort(ex, ny, sizeof(double), cmp_desc);
-    out->ntp = nx;
-    out->nfp = ny;
-    if (nx >= 1 && ny >= 1) {
-      size_t plen = strlen(o->prefix) + 32;
-      char *path = xmalloc(plen);
-      snprintf(path, plen, "%s.inputDistribution.txt", o->prefix);
-      FILE *fd = fopen(path, "w");
-      if (fd == NULL) quit("Could not open %s for writing", path);
-      fprintf(fd, "csRNA/input log2 ratio\tTSS CDF\tExon CDF\tDifference\tHGpvalue\n");
-      int j = 0;
-      double maxdiff = -1, minp = 1, thresh = 0;
-      long N = nx + ny;
-      char b1[40], b2[40], b3[40], b4[40], b5[40];
-      for (int i = 0; i < nx; i++) {
-        if (i + 1 < nx && tss[i] - tss[i + 1] < EPS) continue;
-        while (j < ny && ex[j] + EPS > tss[i]) j++;
-        double fx = (double)(i + 1) / nx;
-        double fy = (double)j / ny;
-        double diff = fx - fy;
-        if (o->fisher) {
-          double p = loghypergeo(N, nx, i + 1 + j, i + 1);
-          if (p < minp) {
-            minp = p;
-            thresh = tss[i];
-          }
-          perl_fmt(p, b5, sizeof(b5));
-        } else {
-          if (diff > maxdiff) {
-            maxdiff = diff;
-            thresh = tss[i];
-          }
-          snprintf(b5, sizeof(b5), "NA");
-        }
-        fprintf(fd, "%s\t%s\t%s\t%s\t%s\n", perl_fmt(tss[i], b1, sizeof(b1)),
-            perl_fmt(fx, b2, sizeof(b2)), perl_fmt(fy, b3, sizeof(b3)),
-            perl_fmt(diff, b4, sizeof(b4)), b5);
+    count_regions(&sized, o->cs, 0, TSS_STRAND_SAME, ccs);
+    if (o->in) count_regions(&sized, o->in, 0, TSS_STRAND_SAME, cin);
+    // RNA-seq in the same windows and just upstream (-rnaRegion), which
+    // replaces that value; adjustPeakFile.pl refuses a reversed region and
+    // writes nothing.
+    regv_t upu;
+    memset(&upu, 0, sizeof(upu));
+    double *cup = NULL;
+    if (o->rna) {
+      int haveup = adj_size(o->rnaregion).size.ok;
+      if (haveup) {
+        adjopts_t aup = adj_size(o->rnaregion);
+        regv_t up;
+        adjust(&cat, &up, &aup);
+        bed2pos_unique(&up, &upu);
+        regv_free(&up);
       }
-      if (fclose(fd) != 0) quit("Error writing %s", path);
-      free(path);
-      fprintf(stderr, "\n\tMaxDiff(input) = %s\n", perl_fmt(maxdiff, b1, sizeof(b1)));
-      if (o->fisher) fprintf(stderr, "\n\tMinP(input) = %s\n", perl_fmt(minp, b1, sizeof(b1)));
-      fprintf(stderr, "\tThreshold(input) = %s\n\n", perl_fmt(thresh, b1, sizeof(b1)));
-      out->have_thresh = 1;
-      out->thresh = thresh;
-      out->maxdiff = o->fisher ? minp : maxdiff;
-    } else {
-      fprintf(stderr, "Warning - no TSS(true-positives) and/or Exons(false-positives) found\n");
+      cup = xmalloc(sizeof(double) * (upu.n ? upu.n : 1));
+      const regv_t *rv[2] = {&sized, &upu};
+      int given[2] = {0, 1};
+      double *ro[2] = {crna, cup};
+      count_regions_n(rv, haveup ? 2 : 1, o->rna, given, o->rna_mode, ro);
+    }
+    regv_free(&cat);
+    debug_mark("counted");
+    double cs_tot = perl_num(o->cs_total);
+    double in_tot = o->in ? perl_num(o->in_total) : 0;
+    double rna_tot = o->rna ? perl_num(o->rna_total) : 0;
+    int nd = nids ? nids : 1;
+    double *vcs = xcalloc(nd, sizeof(double));
+    double *vin = xcalloc(nd, sizeof(double));
+    double *vrna = xcalloc(nd, sizeof(double));
+    char *have = xcalloc(nd, 1);       // in the -size 150 output
+    char *have_rna = xcalloc(nd, 1);   // RNAseq value set
+    char buf[64];
+    for (int i = 0; i < sized.n; i++) {
+      int k = strmap_get(&ids, sized.r[i].name);
+      if (k < 0) continue;
+      have[k] = 1;
+      vcs[k] = normalized_count(buf, sizeof(buf), ccs[i], cs_tot);
+      if (o->in) vin[k] = normalized_count(buf, sizeof(buf), cin[i], in_tot);
+      if (o->rna) {
+        vrna[k] = normalized_count(buf, sizeof(buf), crna[i], rna_tot);
+        have_rna[k] = 1;
+      }
+    }
+    for (int i = 0; i < upu.n; i++) {
+      int k = strmap_get(&ids, upu.r[i].name);
+      if (k < 0) continue;
+      vrna[k] = normalized_count(buf, sizeof(buf), cup[i], rna_tot);
+      have_rna[k] = 1;
+    }
+    free(cup);
+    regv_free(&upu);
+
+    // Input folds for all entries first, then the RNA-seq ones, each able
+    // to die before the read threshold is checked (lines 699 and 794). An
+    // entry missing from the -size 150 output has csRNA 'na', which Perl
+    // reads as 0.
+    double *tss = xmalloc(sizeof(double) * nd);
+    double *ex = xmalloc(sizeof(double) * nd);
+    int nx = 0, ny = 0;
+    if (o->in) {
+      for (int k = 0; k < nids; k++) {
+        if (!have[k]) continue;
+        double fold = perl_log2_ratio(vcs[k], vin[k], o->pc, 699);
+        if (vcs[k] + vin[k] < MIN_CSRNA_RATIO) continue;
+        if (istp[k]) tss[nx++] = fold;
+        else ex[ny++] = fold;
+      }
+      out->ntp = nx;
+      out->nfp = ny;
+      if (nx >= 1 && ny >= 1) {
+        cdf_threshold(tss, nx, ex, ny, 0, o, "input", &out->thresh, &out->maxdiff);
+        out->have_thresh = 1;
+      } else {
+        fprintf(stderr, "Warning - no TSS(true-positives) and/or Exons(false-positives) found\n");
+      }
+    }
+    if (o->rna) {
+      nx = ny = 0;
+      for (int k = 0; k < nids; k++) {
+        if (!have_rna[k]) continue;
+        double c = have[k] ? vcs[k] : 0;
+        double fold = perl_log2_ratio(c, vrna[k], o->pc, 794);
+        if (c + vrna[k] < MIN_CSRNA_RATIO) continue;
+        if (istp[k]) tss[nx++] = fold;
+        else ex[ny++] = fold;
+      }
+      out->ntp_rna = nx;
+      out->nfp_rna = ny;
+      if (nx >= 1 && ny >= 1) {
+        cdf_threshold(tss, nx, ex, ny, 1, o, "rna", &out->rthresh, &out->rmaxdiff);
+        out->have_rthresh = 1;
+      } else {
+        fprintf(stderr, "Warning - no TSS(true-positives) and/or Exons(false-positives) found (RNAseq)\n");
+      }
     }
     free(tss);
     free(ex);
     free(ccs);
     free(cin);
-    strmap_free(&cls);
-    regv_free(&cat);
-    regv_free(&uniq);
+    free(crna);
+    free(vcs);
+    free(vin);
+    free(vrna);
+    free(have);
+    free(have_rna);
+    free(istp);
+    strmap_free(&ids);
     regv_free(&sized);
-    regv_free(&tpc);
-    regv_free(&fpc);
     regv_free(&fm);
   }
 

@@ -50,6 +50,9 @@ enum {
   FIX_GENES = 1u << 7,
   // findPeaks header: the tag threshold line HOMER never prints.
   FIX_HEADER = 1u << 8,
+  // -noFilterRNA and -rnaseqStrand do what their help text says; HOMER
+  // resets the first and never reads the second.
+  FIX_RNAOPTS = 1u << 9,
   FIX_ALL = ~0u
 };
 

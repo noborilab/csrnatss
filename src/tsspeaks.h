@@ -118,6 +118,12 @@ void tss_result_free(tss_result_t *res);
 // column of Peak::print).
 void tss_sort_chr(tss_peak_t **arr, int n);
 void tss_count_tags(tss_peak_t **arr, int n, const chrtags_t *ct);
+
+// Which tags count for -rnaseqStrand: those on the region's strand, the
+// opposite one or both.
+enum { TSS_STRAND_SAME, TSS_STRAND_OPPOSITE, TSS_STRAND_BOTH };
+void tss_count_tags_strand(tss_peak_t **arr, int n, const chrtags_t *ct,
+    int mode);
 int tss_format_value(char *buf, size_t size, float v);
 
 // getPeakTags -center (PeakLibrary::centerPeaks), i.e. setPeakTagSizeRefPos,

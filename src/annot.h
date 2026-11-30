@@ -21,10 +21,11 @@
  *
  */
 
-// The -gtf path of findcsRNATSS.pl without RNA-seq, covering parseGTF.pl,
-// the mergePeaks -cobound runs, getPeakTags -center and annotatePeaks.pl on
-// the true and false positive regions, the input threshold learned from them
-// (inputDistribution.txt) and the annotation columns of the TSS tables.
+// The -gtf path of findcsRNATSS.pl, covering parseGTF.pl, the mergePeaks
+// -cobound runs, getPeakTags -center and annotatePeaks.pl on the true and
+// false positive regions, the input and RNA-seq thresholds learned from
+// them (inputDistribution.txt, rnaDistribution.txt) and the annotation
+// columns of the TSS tables.
 
 #ifndef CSRNATSS_ANNOT_H
 #define CSRNATSS_ANNOT_H
@@ -36,7 +37,11 @@ typedef struct annot_opts_s {
   const char *gtf;
   const char *fasta;          // NULL for -genome none
   const tagdir_t *cs, *in;    // in is NULL without -i
-  const char *cs_total, *in_total;  // tagInfo.txt totals as Perl reads them
+  const tagdir_t *rna;        // NULL without -rna
+  const char *cs_total, *in_total, *rna_total;  // tagInfo.txt totals as Perl reads them
+  const char *rnaregion;      // -rnaRegion
+  int rna_mode;               // -rnaseqStrand (TSS_STRAND_*)
+  double min_dist_diff;       // -minDistDiff, for a warning only
   int include_single;         // -includeSingleExons
   int fisher;                 // -fisherExact
   double pc;                  // -pseudoCount
@@ -59,6 +64,9 @@ typedef struct annot_result_s {
   double thresh;              // log2 fold vs. input
   double maxdiff;             // Maximum CDF difference (min p with -fisherExact)
   int ntp, nfp;               // Total TP / FP regions
+  int have_rthresh;           // the same against RNA-seq
+  double rthresh, rmaxdiff;
+  int ntp_rna, nfp_rna;
 } annot_result_t;
 
 // May exit like Perl does when a log2 ratio divides by zero.

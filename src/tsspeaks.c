@@ -290,6 +290,29 @@ void tss_count_tags(tss_peak_t **arr, int n, const chrtags_t *ct) {
   free(fin);
 }
 
+// Only default mode offers the other strands, so the order of regions
+// sharing a tagStart (cmpPeaks sorts by strand last) does not matter here.
+void tss_count_tags_strand(tss_peak_t **arr, int n, const chrtags_t *ct,
+    int mode) {
+  if (mode == TSS_STRAND_SAME) {
+    tss_count_tags(arr, n, ct);
+    return;
+  }
+  double *same = NULL;
+  if (mode == TSS_STRAND_BOTH) {
+    tss_count_tags(arr, n, ct);
+    same = xmalloc(sizeof(double) * (n ? n : 1));
+    for (int i = 0; i < n; i++) same[i] = arr[i]->cnt;
+  }
+  for (int i = 0; i < n; i++) arr[i]->strand ^= 1;
+  tss_count_tags(arr, n, ct);
+  for (int i = 0; i < n; i++) arr[i]->strand ^= 1;
+  if (same != NULL) {
+    for (int i = 0; i < n; i++) arr[i]->cnt += same[i];
+    free(same);
+  }
+}
+
 // Peak::addTag
 static void peak_add_tag(tss_peak_t *pk, const homer_tag_t *t) {
   if (pk->nrtags == pk->rcap) {
