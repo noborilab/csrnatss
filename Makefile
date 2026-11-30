@@ -22,11 +22,11 @@
 # output to the last digit relies on the compiler's default floating point
 # behaviour, which is what HOMER itself is built with.
 
-.PHONY: release debug test test-default clean install uninstall
+.PHONY: release debug tsan test test-default clean install uninstall
 
 CC      ?=cc
 CFLAGS  +=-std=gnu99 -Isrc
-LDLIBS  +=-lz -lm
+LDLIBS  +=-lz -lm -lpthread
 PREFIX  ?=/usr/local
 BINDIR  ?=bin
 TESTDIR  =./tests
@@ -38,6 +38,11 @@ debug: CFLAGS+=-g3 -Og -Wall -Wextra -Wno-sign-compare \
 	-fsanitize=address,undefined -fno-omit-frame-pointer -DDEBUG
 debug: LDFLAGS+=-fsanitize=address,undefined
 debug: csrnatss
+
+# ThreadSanitizer, for the threaded paths (-cpu)
+tsan: CFLAGS+=-g -O1 -fsanitize=thread -fno-omit-frame-pointer
+tsan: LDFLAGS+=-fsanitize=thread
+tsan: csrnatss
 
 objects := $(patsubst %.c,%.o,$(wildcard src/*.c))
 headers := $(wildcard src/*.h)

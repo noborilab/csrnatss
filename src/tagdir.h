@@ -63,6 +63,9 @@ tagdir_t *tagdir_open(const char *dir);
 void tagdir_free(tagdir_t *td);
 
 void tagdir_load_chr(const tagdir_t *td, int i, chrtags_t *ct);
+
+// Tag file sizes in bytes, as weights for pool_order()
+long *tagdir_file_sizes(const tagdir_t *td);
 void chrtags_free(chrtags_t *ct);
 
 // cmpTags (SeqTag.cpp), which compares read lengths truncated to char.

@@ -22,6 +22,7 @@
  */
 
 #include <math.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,6 +35,7 @@ typedef struct {
 
 static chr_index_t *chr_index = NULL;
 static int chr_index_n = 0;
+static pthread_once_t chr_index_once = PTHREAD_ONCE_INIT;
 
 static int chr_index_cmp(const void *a, const void *b) {
   return strcmp(((const chr_index_t *)a)->name, ((const chr_index_t *)b)->name);
@@ -75,7 +77,7 @@ static void chr_index_init(void) {
 }
 
 static int chr_index_search(const char *name) {
-  if (chr_index == NULL) chr_index_init();
+  pthread_once(&chr_index_once, chr_index_init);
   if (strlen(name) >= sizeof(chr_index[0].name)) return 0;
   chr_index_t key;
   snprintf(key.name, sizeof(key.name), "%s", name);
@@ -193,7 +195,15 @@ static float gammln(float xx) {
   return -tmp + log(2.5066282746310005 * ser / x);
 }
 
-static float *factln_cache = NULL;
+// HOMER fills this cache on demand. Threads share it, so each entry is
+// read and written atomically (as the float's bits, 0 meaning not yet
+// computed); two threads may compute the same entry, with the same result.
+static unsigned int *factln_cache = NULL;
+static pthread_once_t factln_once = PTHREAD_ONCE_INIT;
+
+static void factln_init(void) {
+  factln_cache = calloc(HYPERGEO_CACHE_SIZE + 1, sizeof(unsigned int));
+}
 
 static float factln(int nn) {
   if (nn < 0) {
@@ -202,12 +212,18 @@ static float factln(int nn) {
   } else if (nn <= 1) {
     return 0.0;
   } else if (nn <= HYPERGEO_CACHE_SIZE) {
-    if (factln_cache == NULL) {
-      factln_cache = calloc(HYPERGEO_CACHE_SIZE + 1, sizeof(float));
-      if (factln_cache == NULL) return gammln(nn + 1.0);
+    pthread_once(&factln_once, factln_init);
+    if (factln_cache == NULL) return gammln(nn + 1.0);
+    unsigned int bits = __atomic_load_n(&factln_cache[nn], __ATOMIC_RELAXED);
+    float v;
+    if (bits) {
+      memcpy(&v, &bits, sizeof(v));
+      return v;
     }
-    float *a = factln_cache;
-    return a[nn] ? a[nn] : (a[nn] = gammln(nn + 1.0));
+    v = gammln(nn + 1.0);
+    memcpy(&bits, &v, sizeof(v));
+    __atomic_store_n(&factln_cache[nn], bits, __ATOMIC_RELAXED);
+    return v;
   } else {
     return gammln(nn + 1.0);
   }

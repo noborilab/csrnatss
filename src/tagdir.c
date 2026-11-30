@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include "compat.h"
 #include "homerutil.h"
 #include "tagdir.h"
@@ -285,6 +286,15 @@ void tagdir_load_chr(const tagdir_t *td, int i, chrtags_t *ct) {
   total = 0.0;
   for (int j = 0; j < ct->n; j++) total += ct->tags[j].v;
   ct->total_tags = total;
+}
+
+long *tagdir_file_sizes(const tagdir_t *td) {
+  long *w = xcalloc(td->nchr ? td->nchr : 1, sizeof(long));
+  for (int i = 0; i < td->nchr; i++) {
+    struct stat st;
+    if (stat(td->path[i], &st) == 0) w[i] = (long)st.st_size;
+  }
+  return w;
 }
 
 void chrtags_free(chrtags_t *ct) {
