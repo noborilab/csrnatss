@@ -68,6 +68,25 @@ Arabidopsis csRNA/input pairs (TAIR10, Araport11) and six shoot pairs (TAIR12),
   Araport11 rows.
 - **`header`**: findPeaks' header line for the tag threshold sits in a branch that
   tests the Poisson mode twice and never runs. By default `findpeaks` prints it.
+- **`rnaopts`**: findcsRNATSS.pl reads `-rnaseqStrand` but never uses it, and
+  `-noFilterRNA` sets its flag to 0, so neither does anything. By default
+  `-rnaseqStrand -` counts RNA-seq reads on the strand opposite each window
+  (for libraries whose reads are antisense to the RNA) and `both` counts both
+  strands, and `-noFilterRNA` skips the RNA-seq filter and says so in
+  `stats.txt`, which reports the learned threshold all the same. Effect: none
+  unless the options are given; on hen2 shoot 1, `-noFilterRNA` makes 384 more
+  clusters valid (42,650 to 43,034).
+
+With `-rna` (the same six shoot pairs with total RNA-seq from the same tissue,
+genotype and replicate), the earlier fixes reach the RNA-seq filter only through
+its learned threshold, whose CDF difference has flat maxima as well: `cobound`
+moves it for col0 shoot 1 (0.59 to 0.79, 254 clusters changing their over-RNA
+status), `rounding` for col0 shoot 1 (0.59 to 0.79, 240) and rrp4 shoot 1 (0.41
+to 0.39, 23) and elsewhere in the fourth decimal, and `edges` for col0 shoot 2
+(0.83 to 0.96, 142) and hen2 shoot 1 (0.37 to 0.18, 120). Together they change
+the over-RNA status of 0 to 239 clusters per library (at most 0.5%). No RNA-seq
+count changes, because no TAIR12 cluster lies close enough to a chromosome start
+for `negstart` to apply.
 
 Altogether, relative to `-homerCompat`, default mode adds about 0.2% of clusters
 and removes as many, changes other columns of 0.5 to 1.8% of rows beyond the ratio
@@ -88,6 +107,9 @@ fix a bug:
   a renamed copy that is never counted.
 - Single precision in findPeaks, and the floating point contraction the compiler
   applies, which can change the last digits between compilers.
+- With `-rna`, the RNA-seq CDF scan counts an exon ratio equal to a TSS ratio
+  as above it while the input scan does not, and windows of different sizes
+  are compared (csRNA in 150 bp against RNA-seq in the 141 bp `-rnaRegion`).
 
 ## Exactness
 
@@ -214,12 +236,36 @@ With `-gtf`, the details that decide the result are reproduced as well:
   gene ID, which is why the type can be empty or `NA`; HOMER applies it in
   hash order and csrnatss in file order.
 
+With `-rna`, the RNA-seq directory is the third directory of every
+`annotatePeaks.pl -d` call, counted like the others on the cluster's strand
+and normalized to its own total:
+
+- **Four windows.** The 150 bp window gives the first RNAseq value and its
+  ratio; the `-rnaRegion` window just upstream then replaces both, and the
+  `-senseRegion` window gives stableRNA and its ratio, which divides RNA by
+  the csRNA count of that same window (not the 150 bp one). The antisense
+  window gives rev-RNA, which decides the second letter of the regulatory
+  element code. When `bed2pos.pl` drops one of these windows (it starts
+  before position 0), the earlier values stay: RNAseq keeps the 150 bp count,
+  stableRNA too, and the stable ratio is left empty.
+- **The RNA-seq threshold** is learned like the input one, from the same true
+  and false positive regions (RNA counted upstream of them, falling back to
+  the 150 bp window as above), but its CDF scan counts an exon ratio equal
+  to a TSS ratio, within 1e-7, as above it where the input scan does not. It
+  is written to `rnaDistribution.txt`, capped by `-maxRNALog2Fold`, and
+  replaced by `-defaultLog2Fold` when none is learned, as for input. A region
+  missing from the 150 bp output but present upstream enters with a csRNA
+  count of 0 (Perl reads its `na` as 0).
+- **Options HOMER reads but ignores**: `-rnaseqStrand` is never used, and
+  `-noFilterRNA` sets its flag to 0, so the code that would skip the RNA-seq
+  filter never runs; `-minDistDiff` only changes a warning on stderr.
+
 ### Threads
 
 With `-cpu <n>`, both commands work on up to n chromosomes at a time with POSIX
-threads: the clustering, the window counts for csRNA, input and antisense, the
-centring and counting of the annotation regions, and in default mode the
-sequence extraction for the frequency file. Each chromosome writes only its own
+threads: the clustering, the window counts for csRNA, input, RNA-seq and
+antisense, the centring and counting of the annotation regions, and in default
+mode the sequence extraction for the frequency file. Each chromosome writes only its own
 results, and whatever combines chromosomes (the tag totals, the peak list, the
 genome-wide sorts, the threshold and the report) runs afterwards in the serial
 code's order, so the files are identical for every n in both modes, apart from
@@ -256,8 +302,7 @@ since they only differ in fields that do not matter here.
 
 ### Not supported (yet)
 
-- In `call`, `-gtf` is supported, and these are not:
-  - RNA-seq (`-rna`).
+- In `call`, `-gtf` and `-rna` are supported, and these are not:
   - The metagene profile. `-metagene` is accepted without `-gtf`, where HOMER
     ignores it too, and refused with `-gtf` (`makeMetaGeneProfile.pl` is not
     ported).

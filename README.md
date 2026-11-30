@@ -43,9 +43,10 @@ csrnatss call csRNA_tagdir -i input_tagdir -o out -genome genome.fa -gtf genes.g
     -size 100 -ntagThreshold 3 -pseudoCount 1 -defaultLog2Fold 1 -L 2 -includeSingleExons
 ```
 
-The genome is a FASTA file or `none`, and the annotation an uncompressed GTF. HOMER's
-preconfigured genomes (such as `tair10`), RNA-seq (`-rna`) and `-metagene` with `-gtf`
-are not supported. Run `csrnatss call -h` for all options.
+The genome is a FASTA file or `none`, and the annotation an uncompressed GTF. RNA-seq
+(`-rna`, a tag directory of read 5' ends on the RNA strand) adds the RNA-seq filter and
+the stable/unstable calls. HOMER's preconfigured genomes (such as `tair10`) and
+`-metagene` with `-gtf` are not supported. Run `csrnatss call -h` for all options.
 
 ## csrnatss findpeaks
 
