@@ -19,6 +19,9 @@ make release
 make test     # optional, needs HOMER on the PATH to compare against
 ```
 
+`make test` runs on the small synthetic and edge-case data in `tests/data`. To add real
+libraries, copy `tests/local.env.example` to `tests/local.env` and fill in the paths.
+
 To link a zlib outside the default search paths, such as a conda environment's:
 
 ```sh

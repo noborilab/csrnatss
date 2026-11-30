@@ -1,0 +1,12 @@
+name	Unique Positions	Total Tags
+genome=genome.fatests/data/genome.fa	480	500.0
+fragmentLengthEstimate=150		
+peakSizeEstimate=150		
+tagsPerBP=0.006267		
+averageTagsPerPosition=1.042		
+medianTagsPerPosition=1		
+averageTagLength=69.984		
+gsizeEstimate=79787		
+averageFragmentGCcontent=-1.000		
+testchr1	480	500.0
+cmd=bam2td

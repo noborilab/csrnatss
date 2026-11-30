@@ -11,11 +11,14 @@
 #                          if unset they are generated from CSRNATSS_TEST_BAMS
 #                          (<lib>.sort.bam files) with BAM2TD
 #   CSRNATSS_TEST_SYNTH    directory of small synthetic tag directories
+#                          (default tests/data/tagdir)
 #
-# Edge-case directories are generated from the first set by
-# make_edge_dirs.sh, and the gzip set holds gzipped copies of a few
-# directories (one of them with a multi-member file), compared with HOMER on
-# the uncompressed originals.
+# The synthetic and edge-case data ship in tests/data (the edge cases in
+# edge.tar.gz, made by make_edge_dirs.sh from an Arabidopsis library). The real
+# libraries are optional: set the variables above, or put them in
+# tests/local.env (see local.env.example). The gzip set holds gzipped copies of
+# a few directories (one of them with a multi-member file), compared with HOMER
+# on the uncompressed originals.
 #   CSRNATSS_TEST_OUT      scratch directory for outputs (default tests/_out)
 #   CSRNATSS_TEST_JOBS     parallel jobs (default: number of CPUs)
 #   CSRNATSS_TEST_SETS     sets to run (default "updated bam2td synthetic edge
@@ -28,16 +31,17 @@
 set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+# Paths to the optional real-data sets, kept out of the repository.
+[ -f "$SCRIPT_DIR/local.env" ] && . "$SCRIPT_DIR/local.env"
 CSRNATSS=${CSRNATSS:-"$SCRIPT_DIR/../csrnatss"}
 FINDPEAKS=${FINDPEAKS:-$(command -v findPeaks || true)}
-PIPELINE=${CSRNATSS_PIPELINE:-/Users/gok24jef/csRNAseq_pipeline}
-UPDATED=${CSRNATSS_TEST_UPDATED:-"$PIPELINE/results/tagdir"}
-BAMS=${CSRNATSS_TEST_BAMS:-"$PIPELINE/results/bam"}
-SYNTH=${CSRNATSS_TEST_SYNTH:-/private/tmp/claude-15893/-Users-gok24jef-csRNAseq-pipeline/66eda2f7-2a87-457d-ac70-3edeedf0a941/scratchpad/runs9/default/tagdir}
+UPDATED=${CSRNATSS_TEST_UPDATED:-}
+BAMS=${CSRNATSS_TEST_BAMS:-}
+SYNTH=${CSRNATSS_TEST_SYNTH:-"$SCRIPT_DIR/data/tagdir"}
 OUT=${CSRNATSS_TEST_OUT:-"$SCRIPT_DIR/_out"}
 JOBS=${CSRNATSS_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
 if [ -z "${BAM2TD:-}" ]; then
-  if [ -x "$HOME/bam2td/bam2td" ]; then BAM2TD="$HOME/bam2td/bam2td"; else BAM2TD=$(command -v bam2td || true); fi
+  BAM2TD=$(command -v bam2td || true)
 fi
 SETS=${CSRNATSS_TEST_SETS:-"updated bam2td synthetic edge gzip"}
 LIBS="DS_csrna1 DS_csrna2 DS_input1 DS_input2 hen2_csrna1 hen2_csrna2 hen2_input1 hen2_input2"
@@ -116,12 +120,11 @@ add_set() {  # add_set <label> <dir> <libs...>
   done
 }
 
-# Generated edge cases (see make_edge_dirs.sh), derived from DS_csrna1.
-EDGE=""
-if [ -f "$UPDATED/DS_csrna1/tagInfo.txt" ]; then
-  EDGE="$OUT/edge"
-  bash "$SCRIPT_DIR/make_edge_dirs.sh" "$UPDATED/DS_csrna1" "$EDGE"
-fi
+# Edge cases, shipped in data/edge.tar.gz (made by make_edge_dirs.sh).
+EDGE="$OUT/edge"
+rm -rf "$EDGE"
+mkdir -p "$EDGE"
+tar -xzf "$SCRIPT_DIR/data/edge.tar.gz" -C "$EDGE"
 
 add_set updated "$UPDATED" $LIBS
 add_set bam2td "$B2TD" $LIBS

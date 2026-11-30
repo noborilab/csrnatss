@@ -4,3 +4,4 @@ csrnatss
 *.o
 *.dSYM
 tests/_out
+tests/local.env

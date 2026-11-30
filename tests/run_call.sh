@@ -32,6 +32,8 @@
 set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+# Paths to the optional real-data sets, kept out of the repository.
+[ -f "$SCRIPT_DIR/local.env" ] && . "$SCRIPT_DIR/local.env"
 CSRNATSS=${CSRNATSS:-"$SCRIPT_DIR/../csrnatss"}
 OUT=${CSRNATSS_TEST_OUT:-"$SCRIPT_DIR/_out"}/call
 NCPU=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
@@ -59,9 +61,9 @@ SETS=${CSRNATSS_TEST_SETS:-"updated bam2td synthetic edge gtf synthgtf"}
 # GTFs for the annotation jobs: the Araport11 annotation (decompressed, as
 # HOMER cannot read gzip), a chromosome 5 subset of it and its single-exon
 # transcripts.
-GTFSRC=${CSRNATSS_TEST_GTF:-"$HOME/arabidopsis/ens/Araport11_GTF_genes_transposons.20240710.gtf.gz"}
+GTFSRC=${CSRNATSS_TEST_GTF:-}
 GTFDIR="${CSRNATSS_TEST_OUT:-$SCRIPT_DIR/_out}/gtf"
-if [ -f "$GTFSRC" ]; then
+if [ -n "$GTFSRC" ] && [ -f "$GTFSRC" ]; then
   mkdir -p "$GTFDIR"
   if [ ! -s "$GTFDIR/araport11.gtf" ]; then
     case "$GTFSRC" in
