@@ -38,6 +38,7 @@ static const struct {
   {"cobound", FIX_COBOUND},
   {"rounding", FIX_ROUNDING},
   {"negstart", FIX_NEGSTART},
+  {"sequence", FIX_SEQUENCE},
 };
 
 void compat_set(int homer_compat) {

@@ -39,6 +39,8 @@ enum {
   FIX_ROUNDING = 1u << 2,
   // Keep regions that start before the chromosome, which bed2pos.pl drops.
   FIX_NEGSTART = 1u << 3,
+  // Sequences: count every position, N outside the chromosome, no CRs.
+  FIX_SEQUENCE = 1u << 4,
   FIX_ALL = ~0u
 };
 

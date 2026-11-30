@@ -376,6 +376,81 @@ static void print_value(FILE *out, double v, int empty) {
   fprintf(out, "\t%.15g", strtod(tmp, NULL));
 }
 
+// The default extractor: each chromosome is read whole (ignoring line
+// breaks, carriage returns and other white space), and a region takes the
+// bases it covers, with N for positions outside the chromosome. It replaces
+// homerTools extract, which pads a region starting before the chromosome
+// and then copies too many bases, and keeps CR characters as N.
+static int extract_clean(const char *fasta, seq_region_t *regions, int n,
+    sink_t *sink) {
+  FILE *fp = fopen(fasta, "r");
+  if (fp == NULL) {
+    warn("Could not open sequence file: %s", fasta);
+    return -1;
+  }
+  seq_region_t **arr = xmalloc(sizeof(seq_region_t *) * (n ? n : 1));
+  for (int i = 0; i < n; i++) arr[i] = &regions[i];
+  if (n > 1) qsort(arr, n, sizeof(seq_region_t *), cmp_region);
+  char *done = xcalloc(n ? n : 1, 1);
+  sbuf_t chr = {0}, seq = {0};
+  char *name = NULL;
+  char *line = NULL;
+  size_t cap = 0;
+  ssize_t got;
+  int more = 1;
+  while (more) {
+    got = getline(&line, &cap, fp);
+    if (got == -1 || line[0] == '>') {
+      if (name != NULL) {
+        // Regions on this chromosome, once (a repeated name is ignored).
+        int lo = 0, hi = n;
+        while (lo < hi) {
+          int mid = (lo + hi) / 2;
+          if (strcmp(arr[mid]->chr, name) < 0) lo = mid + 1; else hi = mid;
+        }
+        for (int k = lo; k < n && strcmp(arr[k]->chr, name) == 0; k++) {
+          if (done[k]) continue;
+          done[k] = 1;
+          const seq_region_t *r = arr[k];
+          long len = (long)r->end - r->start + 1;
+          if (len < 0) len = 0;
+          sbuf_reserve(&seq, len + 1);
+          for (long j = 0; j < len; j++) {
+            long pos = r->start + j;
+            seq.s[j] = pos >= 1 && pos <= chr.len ? chr.s[pos - 1] : 'N';
+          }
+          seq.s[len] = '\0';
+          seq.len = len;
+          emit(sink, &seq, r);
+        }
+        free(name);
+        name = NULL;
+      }
+      if (got == -1) {
+        more = 0;
+        continue;
+      }
+      char *h = line + 1;
+      size_t l = 0;
+      while (h[l] && (unsigned char)h[l] > 32) l++;
+      name = strndup(h, l);
+      chr.len = 0;
+      continue;
+    }
+    sbuf_reserve(&chr, chr.len + got + 1);
+    for (ssize_t j = 0; j < got; j++) {
+      if ((unsigned char)line[j] > 32) chr.s[chr.len++] = line[j];
+    }
+  }
+  free(line);
+  fclose(fp);
+  free(chr.s);
+  free(seq.s);
+  free(done);
+  free(arr);
+  return 0;
+}
+
 int seqfreq_histogram(FILE *out, const char *fasta, seq_region_t *regions,
     int n, int offset, int maxlen, const char *cmd) {
   nucfreq_t nf;
@@ -386,7 +461,8 @@ int seqfreq_histogram(FILE *out, const char *fasta, seq_region_t *regions,
   nf.totals = xcalloc(maxlen, sizeof(double));
   nf.ditotals = xcalloc(maxlen, sizeof(double));
   sink_t sink = {add_to_freq, &nf};
-  int rc = extract_all(fasta, regions, n, &sink);
+  int rc = fixed(FIX_SEQUENCE) ? extract_clean(fasta, regions, n, &sink)
+                                : extract_all(fasta, regions, n, &sink);
 
   static const char *names[] = {"A", "C", "G", "T", "A/T", "C/G", "A/G", "C/T",
     "AA", "AC", "AG", "AT", "CA", "CC", "CG", "CT", "GA", "GC", "GG", "GT",
@@ -433,5 +509,6 @@ int seqfreq_histogram(FILE *out, const char *fasta, seq_region_t *regions,
 int seqfreq_extract(const char *fasta, seq_region_t *regions, int n,
     void (*fn)(void *data, const seq_region_t *r, const char *seq), void *data) {
   sink_t sink = {fn, data};
+  if (fixed(FIX_SEQUENCE)) return extract_clean(fasta, regions, n, &sink);
   return extract_all(fasta, regions, n, &sink);
 }

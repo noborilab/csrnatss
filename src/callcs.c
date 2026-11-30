@@ -601,7 +601,10 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     char *acmd = xmalloc(clen);
     snprintf(acmd, clen, "annotatePeaks.pl %s %s -size %d -hist 1 -di", tss_path,
         o.genome, FREQ_SIZE);
-    seqfreq_histogram(ff, fasta, sr, m, -FREQ_SIZE / 2, FREQ_SIZE, acmd);
+    // homerTools freq counts the first 2000 bases of the 2001 bp windows,
+    // so annotatePeaks.pl's last bin is always zero; by default all 2001.
+    int maxlen = fixed(FIX_SEQUENCE) ? FREQ_SIZE + 1 : FREQ_SIZE;
+    seqfreq_histogram(ff, fasta, sr, m, -FREQ_SIZE / 2, maxlen, acmd);
     close_out(ff, freq_path);
     free(acmd);
     free(freq_path);
