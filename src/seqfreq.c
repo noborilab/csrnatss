@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
+#include "compat.h"
 #include "homerutil.h"
 #include "seqfreq.h"
 #include "util.h"
@@ -307,6 +308,7 @@ static int cmp_region(const void *a, const void *b) {
   if (x->start != y->start) return x->start < y->start ? -1 : 1;
   if (x->end != y->end) return x->end < y->end ? -1 : 1;
   if (x->strand != y->strand) return x->strand < y->strand ? -1 : 1;
+  if (fixed(FIX_TIES) && x->id != y->id) return x->id < y->id ? -1 : 1;
   return 0;
 }
 

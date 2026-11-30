@@ -591,6 +591,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
       sr[m].start = (int)s;
       sr[m].end = (int)e;
       sr[m].strand = p->strand == 1 ? 1 : 0;
+      sr[m].id = m;
       m++;
     }
     char *freq_path;

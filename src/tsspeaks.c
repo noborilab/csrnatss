@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "compat.h"
 #include "homerutil.h"
 #include "tsspeaks.h"
 #include "util.h"
@@ -116,6 +117,7 @@ static int cmp_peaks(const void *a, const void *b) {
   if (pa->tag_end > pb->tag_end) return 1;
   if (pa->strand < pb->strand) return -1;
   if (pa->strand > pb->strand) return 1;
+  if (fixed(FIX_TIES) && pa->pid != pb->pid) return pa->pid < pb->pid ? -1 : 1;
   return 0;
 }
 
@@ -132,6 +134,7 @@ static int cmp_peaks_fixed(const void *a, const void *b) {
   if (pa->fix_end > pb->fix_end) return 1;
   if (pa->strand < pb->strand) return -1;
   if (pa->strand > pb->strand) return 1;
+  if (fixed(FIX_TIES) && pa->pid != pb->pid) return pa->pid < pb->pid ? -1 : 1;
   return 0;
 }
 
@@ -147,6 +150,11 @@ static int cmp_peak_output(const void *a, const void *b) {
   if (pa->chr > pb->chr) return 1;
   if (pa->start > pb->start) return 1;
   if (pa->start < pb->start) return -1;
+  if (fixed(FIX_TIES)) {
+    if (pa->strand != pb->strand) return pa->strand < pb->strand ? -1 : 1;
+    if (pa->end != pb->end) return pa->end < pb->end ? -1 : 1;
+    if (pa->pid != pb->pid) return pa->pid < pb->pid ? -1 : 1;
+  }
   return 0;
 }
 
@@ -480,10 +488,17 @@ typedef struct {
 } double_index_t;
 
 static int cmp_double_index(const void *a, const void *b) {
-  double av = ((const double_index_t *)a)->v;
-  double bv = ((const double_index_t *)b)->v;
+  const double_index_t *x = a, *y = b;
+  double av = x->v;
+  double bv = y->v;
   if (av < bv) return 1;
   if (av > bv) return -1;
+  // Equal heights: the leftmost centre first, then the first tag record
+  // (tags are sorted by position, strand and length).
+  if (fixed(FIX_TIES)) {
+    if (x->position != y->position) return x->position < y->position ? -1 : 1;
+    if (x->index != y->index) return x->index < y->index ? -1 : 1;
+  }
   return 0;
 }
 

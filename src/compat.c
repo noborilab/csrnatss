@@ -34,6 +34,7 @@ static const struct {
   unsigned int bit;
 } fix_names[] = {
   {"all", FIX_ALL},
+  {"ties", FIX_TIES},
 };
 
 void compat_set(int homer_compat) {

@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "compat.h"
 #include "homerutil.h"
 #include "tagdir.h"
 #include "tagfile.h"
@@ -187,6 +188,13 @@ int homer_cmp_tags(const void *a, const void *b) {
   char bd = ((const homer_tag_t *)b)->d;
   if (ad < bd) return -1;
   if (ad > bd) return 1;
+  if (fixed(FIX_TIES)) {
+    int al = ((const homer_tag_t *)a)->len, bl = ((const homer_tag_t *)b)->len;
+    if (al != bl) return al < bl ? -1 : 1;
+    float av = ((const homer_tag_t *)a)->v, bv = ((const homer_tag_t *)b)->v;
+    if (av != bv) return av < bv ? -1 : 1;
+    return 0;
+  }
   // HOMER compares the lengths as char, i.e. modulo 256.
   char al = (char)((const homer_tag_t *)a)->len;
   char bl = (char)((const homer_tag_t *)b)->len;
@@ -246,7 +254,20 @@ void tagdir_load_chr(const tagdir_t *td, int i, chrtags_t *ct) {
   double total = 0.0;
   for (int j = 0; j < ct->n; j++) total += ct->tags[j].v;
   ct->total_tags = total;
-  if (sorted && !td->paired_end) return;
+  if (fixed(FIX_TIES)) {
+    // Sort and merge unless the records are already in order with no
+    // repeated (position, strand, length), so the result does not depend
+    // on record order in the file.
+    int ordered = 1;
+    for (int j = 1; j < ct->n && ordered; j++) {
+      const homer_tag_t *a = &ct->tags[j - 1], *b = &ct->tags[j];
+      if (a->p > b->p || (a->p == b->p && (a->d > b->d ||
+          (a->d == b->d && a->len >= b->len)))) ordered = 0;
+    }
+    if (ordered) return;
+  } else if (sorted && !td->paired_end) {
+    return;
+  }
 
   qsort(ct->tags, ct->n, sizeof(homer_tag_t), homer_cmp_tags);
   int last = 0;

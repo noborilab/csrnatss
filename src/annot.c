@@ -26,6 +26,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "annot.h"
+#include "compat.h"
 #include "homerutil.h"
 #include "perlish.h"
 #include "seqfreq.h"
@@ -843,6 +844,11 @@ static int cmp_print(const void *a, const void *b) {
   if (c) return c;
   if (p1->start > p2->start) return 1;
   if (p1->start < p2->start) return -1;
+  if (fixed(FIX_TIES)) {
+    if (p1->strand != p2->strand) return p1->strand < p2->strand ? -1 : 1;
+    if (p1->end != p2->end) return p1->end < p2->end ? -1 : 1;
+    if (p1->pid != p2->pid) return p1->pid < p2->pid ? -1 : 1;
+  }
   return 0;
 }
 

@@ -30,6 +30,9 @@
 #define CSRNATSS_COMPAT_H
 
 enum {
+  // Sorts break ties on position, strand and ID instead of leaving them to
+  // the C library's qsort() and HOMER's hash table order.
+  FIX_TIES = 1u << 0,
   FIX_ALL = ~0u
 };
 
