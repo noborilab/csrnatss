@@ -24,6 +24,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include "ofile.h"
 #include "pool.h"
 #include "seqfreq.h"
 #include "shape.h"
@@ -468,7 +469,8 @@ static void usage_shape(FILE *fp) {
     "                          value in the library's column is >= minCPM (1)\n"
     "  -genome <fasta>         genome for the initiator features\n"
     "  -srnaSizes <list>       read lengths counted as small RNA (21-24)\n"
-    "  -cpu <#>                threads, one chromosome each (default 1)\n");
+    "  -cpu <#>                threads, one chromosome each (default 1)\n"
+    "  -z, -gzip               gzip every output file\n");
 }
 
 static bed_t *read_bed(const char *path, int *n) {
@@ -633,18 +635,33 @@ static int cmp_bed_chr(const void *a, const void *b) {
   return x < y ? -1 : x > y;
 }
 
+// Outputs, gzipped with -z
+static int shape_gz;
+static ofile_t *open_files[64];
+
 static FILE *open_w(const char *prefix, const char *suffix) {
-  size_t len = strlen(prefix) + strlen(suffix) + 2;
+  size_t len = strlen(prefix) + strlen(suffix) + 4;
   char *path = xmalloc(len);
-  snprintf(path, len, "%s%s", prefix, suffix);
-  FILE *fp = fopen(path, "w");
-  if (fp == NULL) quit("Could not open %s for writing", path);
+  snprintf(path, len, "%s%s%s", prefix, suffix, shape_gz ? ".gz" : "");
+  ofile_t *o = ofile_open(path, shape_gz);
   free(path);
-  return fp;
+  for (int k = 0; k < 64; k++) {
+    if (open_files[k] == NULL) {
+      open_files[k] = o;
+      return ofile_fp(o);
+    }
+  }
+  quit("Too many open outputs");
 }
 
 static void close_w(FILE *fp) {
-  if (fclose(fp) != 0) quit("Error writing output");
+  for (int k = 0; k < 64; k++) {
+    if (open_files[k] != NULL && ofile_fp(open_files[k]) == fp) {
+      ofile_close(open_files[k], NULL, NULL);
+      open_files[k] = NULL;
+      return;
+    }
+  }
 }
 
 // R's round() of a median, which is a whole number or one half: halves go
@@ -689,6 +706,10 @@ int cmd_shape(int argc, char **argv, const char *cmd) {
     if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) {
       usage_shape(stdout);
       return EXIT_SUCCESS;
+    }
+    if (strcmp(a, "-z") == 0 || strcmp(a, "-gzip") == 0) {
+      shape_gz = 1;
+      continue;
     }
     if (strcmp(a, "-regions") == 0) dst = &regions;
     else if (strcmp(a, "-o") == 0) dst = &prefix;

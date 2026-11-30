@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "homerutil.h"
+#include "ofile.h"
 #include "pool.h"
 #include "tagdir.h"
 #include "callcs.h"
@@ -80,6 +81,7 @@ static void usage_findpeaks(FILE *fp) {
     "                        output does not depend on it\n"
     "  -o <file|auto>        output file (default stdout; auto writes\n"
     "                        <tag directory>/tsr.txt)\n"
+    "  -z, -gzip             gzip the output (auto writes tsr.txt.gz)\n"
     "  -h                    show this help\n");
 }
 
@@ -110,7 +112,7 @@ static int cmd_findpeaks(int argc, char **argv, char *cmd) {
   const char *outfile = NULL;
   tss_params_t par;
   tss_params_default(&par);
-  int homer_compat = 0;
+  int homer_compat = 0, gz = 0;
 
   // Malformed numbers keep the default, as with findPeaks' sscanf().
   for (int i = 2; i < argc; i++) {
@@ -122,6 +124,8 @@ static int cmd_findpeaks(int argc, char **argv, char *cmd) {
       homer_compat = 1;
     } else if (strcmp(a, "-cpu") == 0) {
       pool_set_threads(next_arg(argc, argv, &i));
+    } else if (strcmp(a, "-z") == 0 || strcmp(a, "-gzip") == 0) {
+      gz = 1;
     } else if (strcmp(a, "-style") == 0) {
       const char *s = next_arg(argc, argv, &i);
       if (strcmp(s, "tss") != 0 && strcmp(s, "tsr") != 0) {
@@ -148,26 +152,19 @@ static int cmd_findpeaks(int argc, char **argv, char *cmd) {
   tss_result_t res;
   tss_cluster_run(&res, &par, td);
 
-  FILE *fp = stdout;
   char *autofile = NULL;
   if (outfile != NULL && strcmp(outfile, "auto") == 0) {
     // findPeaks.cpp writes <tag directory>/tsr.txt for -style tss
     size_t len = strlen(dir) + 16;
     autofile = xmalloc(len);
-    snprintf(autofile, len, "%s/tsr.txt", dir);
+    snprintf(autofile, len, "%s/tsr.txt%s", dir, gz ? ".gz" : "");
     outfile = autofile;
   }
-  if (outfile != NULL) {
-    fp = fopen(outfile, "w");
-    if (fp == NULL) quit("Could not open %s for writing", outfile);
-  }
+  ofile_t *of = ofile_open(outfile, gz);
+  FILE *fp = ofile_fp(of);
   tss_print_header(fp, &res, &par, dir, cmd);
   tss_print_peaks(fp, &res, &par, td);
-  if (fp != stdout) {
-    if (fclose(fp) != 0) quit("Error writing %s", outfile);
-  } else if (fflush(stdout) != 0) {
-    quit("Error writing output");
-  }
+  ofile_close(of, NULL, NULL);
   free(autofile);
   tss_result_free(&res);
   tagdir_free(td);

@@ -28,6 +28,7 @@
 #include "annot.h"
 #include "compat.h"
 #include "homerutil.h"
+#include "ofile.h"
 #include "perlish.h"
 #include "pool.h"
 #include "seqfreq.h"
@@ -1163,9 +1164,9 @@ static void cdf_threshold(double *tss, int nx, double *ex, int ny, int rna,
   qsort(ex, ny, sizeof(double), cmp_desc);
   size_t plen = strlen(o->prefix) + 32;
   char *path = xmalloc(plen);
-  snprintf(path, plen, "%s.%sDistribution.txt", o->prefix, what);
-  FILE *fd = fopen(path, "w");
-  if (fd == NULL) quit("Could not open %s for writing", path);
+  snprintf(path, plen, "%s.%sDistribution.txt%s", o->prefix, what, o->gz ? ".gz" : "");
+  ofile_t *of = ofile_open(path, o->gz);
+  FILE *fd = ofile_fp(of);
   fprintf(fd, "%s log2 ratio\tTSS CDF\tExon CDF\tDifference\tHGpvalue\n",
       rna ? "csRNA/RNA" : "csRNA/input");
   int j = 0;
@@ -1196,7 +1197,7 @@ static void cdf_threshold(double *tss, int nx, double *ex, int ny, int rna,
         perl_fmt(fx, b2, sizeof(b2)), perl_fmt(fy, b3, sizeof(b3)),
         perl_fmt(diff, b4, sizeof(b4)), b5);
   }
-  if (fclose(fd) != 0) quit("Error writing %s", path);
+  ofile_close(of, NULL, NULL);
   free(path);
   fprintf(stderr, "\n\tMaxDiff(%s) = %s\n", what, perl_fmt(maxdiff, b1, sizeof(b1)));
   if (o->fisher) {

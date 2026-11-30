@@ -46,6 +46,7 @@ typedef struct annot_opts_s {
   int fisher;                 // -fisherExact
   double pc;                  // -pseudoCount
   const char *prefix;         // for <prefix>.inputDistribution.txt
+  int gz;                     // -z: gzip it
 } annot_opts_t;
 
 // Annotation columns, one row per cluster

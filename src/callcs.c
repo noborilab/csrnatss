@@ -30,6 +30,7 @@
 #include "callcs.h"
 #include "compat.h"
 #include "homerutil.h"
+#include "ofile.h"
 #include "perlish.h"
 #include "pool.h"
 #include "seqfreq.h"
@@ -95,6 +96,7 @@ static void usage_call(FILE *fp) {
     "  -minDistDiff <#>        warn below this CDF difference (default 0.15)\n"
     "  -cpu <#>                threads, one chromosome each (default 1); the\n"
     "                          output does not depend on it\n"
+    "  -z, -gzip               gzip every output file (<prefix>.tss.txt.gz, ...)\n"
     "  -noShape, -shape        skip <prefix>.shape.txt (written by default), or\n"
     "                          write it with -homerCompat (not written there)\n"
     "  -shapeMinScore <#>      shape.txt: entropy ignores lower counts (0.5)\n"
@@ -257,22 +259,49 @@ typedef struct {
   int distal;
 } row_t;
 
+// Output files, gzipped with -z. *path is the uncompressed name, which is
+// also what the frequency file's header names.
+static int out_gz;
+static ofile_t *outs[8];
+static FILE *out_fps[8];
+
 static FILE *open_out(const char *prefix, const char *suffix, char **path) {
   size_t len = strlen(prefix) + strlen(suffix) + 1;
   *path = xmalloc(len);
   snprintf(*path, len, "%s%s", prefix, suffix);
-  FILE *fp = fopen(*path, "w");
-  if (fp == NULL) quit("Could not open %s for writing", *path);
-  return fp;
+  char *name = ofile_name(*path, out_gz);
+  ofile_t *h = ofile_open(name, out_gz);
+  free(name);
+  for (int k = 0; k < 8; k++) {
+    if (outs[k] == NULL) {
+      outs[k] = h;
+      out_fps[k] = ofile_fp(h);
+      return out_fps[k];
+    }
+  }
+  quit("Too many open outputs");
+}
+
+// With content non-NULL and -z, *content gets the uncompressed text.
+static void close_out_content(FILE *fp, char **content, size_t *len) {
+  for (int k = 0; k < 8; k++) {
+    if (outs[k] != NULL && out_fps[k] == fp) {
+      ofile_close(outs[k], content, len);
+      outs[k] = NULL;
+      return;
+    }
+  }
 }
 
 static void close_out(FILE *fp, const char *path) {
-  if (fclose(fp) != 0) quit("Error writing %s", path);
+  (void)path;
+  close_out_content(fp, NULL, NULL);
 }
 
 // Stands in for HOMER's temporary file "random number", derived from the
 // command line so that repeated runs give identical files. "-cpu <n>" is
-// left out, so that the thread count changes nothing but the "cmd =" line.
+// left out, and so are -z and -gzip, so that the thread count and the
+// compression change nothing but the "cmd =" line.
 static double run_number(const char *cmd) {
   unsigned long long h = 1469598103934665603ULL;
   int first = 1, skip = 0;
@@ -284,6 +313,8 @@ static double run_number(const char *cmd) {
       skip = 0;
     } else if (len == 4 && strncmp(c, "-cpu", 4) == 0) {
       skip = 1;
+    } else if ((len == 2 && strncmp(c, "-z", 2) == 0) ||
+        (len == 5 && strncmp(c, "-gzip", 5) == 0)) {
     } else {
       if (!first) {
         h ^= (unsigned char)' ';
@@ -384,6 +415,8 @@ int cmd_call(int argc, char **argv, const char *cmd) {
       o.metagene = 1;
     } else if (strcmp(a, "-noFilterRNA") == 0) {
       o.nofilter = 1;
+    } else if (strcmp(a, "-z") == 0 || strcmp(a, "-gzip") == 0) {
+      out_gz = 1;
     } else if (strcmp(a, "-shape") == 0) {
       o.shape = 1;
     } else if (strcmp(a, "-noShape") == 0) {
@@ -625,6 +658,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     ao.fisher = o.fisher;
     ao.pc = pc;
     ao.prefix = o.prefix;
+    ao.gz = out_gz;
     annot_run(&ao, &res, td, &ann);
     debug_mark("annotation");
   }
@@ -875,10 +909,15 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   fprintf(fs, "Normalized antisense signal to be considered bidirectional: %s\n", o.bi);
   fprintf(fs, "\nRandom number used: %s\n", perl_fmt(run_number(cmd), nb, sizeof(nb)));
   fprintf(fs, "\n");
-  close_out(fs, stats_path);
+  char *stats_text;
+  size_t stats_len;
+  close_out_content(fs, &stats_text, &stats_len);
 
-  FILE *rf = fopen(stats_path, "r");
-  if (rf != NULL) {
+  FILE *rf = stats_text ? NULL : fopen(stats_path, "r");
+  if (stats_text) {
+    fwrite(stats_text, 1, stats_len, stderr);
+    free(stats_text);
+  } else if (rf != NULL) {
     char buf[4096];
     size_t got;
     while ((got = fread(buf, 1, sizeof(buf), rf)) > 0) fwrite(buf, 1, got, stderr);

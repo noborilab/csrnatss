@@ -383,5 +383,55 @@ for d in "$M/multi_cs" "$M/multi_in" "$OUT"/edge/chrnames "$OUT"/edge/fractional
 done
 
 echo
+echo "Compressed output (-z):"
+Z="$OUT/gzip"
+mkdir -p "$Z"
+zcall() {  # zcall <dir> [args]: call on the multi-chromosome case with RNA-seq
+  local d=$1; shift
+  mkdir -p "$Z/$d"
+  (cd "$Z/$d" && "$CSRNATSS" call "$M/multi_cs" -i "$M/multi_in" -rna "$M/multi_rna" -o out \
+    -genome "$M/multi_genome.fa" -gtf "$M/multi_genes.gtf" $P0 "$@" > /dev/null 2>&1)
+}
+zsame() {  # zsame <plain dir> <gz dir>: every file, decompressed, as written plainly
+  local a=$1 b=$2 f
+  [ "$(cd "$a" && ls | LC_ALL=C sort)" = "$(cd "$b" && ls | sed 's/\.gz$//' | LC_ALL=C sort)" ] || return 1
+  for f in $(cd "$a" && ls); do
+    if [ "$f" = out.stats.txt ]; then
+      cmp -s <(grep -v '^cmd = ' "$a/$f") <(gzip -dc "$b/$f.gz" | grep -v '^cmd = ') || return 1
+    else
+      cmp -s "$a/$f" <(gzip -dc "$b/$f.gz") || return 1
+    fi
+  done
+}
+for m in default compat; do
+  x=""; [ $m = compat ] && x="-homerCompat -shape"
+  # shellcheck disable=SC2086
+  zcall $m.plain $x
+  # shellcheck disable=SC2086
+  zcall $m.z1 $x -z
+  # shellcheck disable=SC2086
+  zcall $m.z2 $x -gzip -cpu 4
+  check "call -z ($m): the same content" zsame "$Z/$m.plain" "$Z/$m.z1"
+  check "call -z ($m): identical .gz files across runs and -cpu" bash -c "
+    for f in \$(cd '$Z/$m.z1' && ls); do
+      [ \$f = out.stats.txt.gz ] && continue
+      cmp -s '$Z/$m.z1/'\$f '$Z/$m.z2/'\$f || exit 1
+    done"
+done
+"$CSRNATSS" findpeaks "$M/multi_cs" -size 100 -L 2 -ntagThreshold 3 2> /dev/null |
+  grep -v '^# cmd' > "$Z/fp.txt"
+"$CSRNATSS" findpeaks "$M/multi_cs" -size 100 -L 2 -ntagThreshold 3 -z 2> /dev/null |
+  gzip -dc | grep -v '^# cmd' > "$Z/fp.z.txt"
+"$CSRNATSS" findpeaks "$M/multi_cs" -size 100 -L 2 -ntagThreshold 3 -z -o "$Z/fp.o.gz" 2> /dev/null
+check "findpeaks -z: gzip on stdout and with -o" bash -c "cmp -s '$Z/fp.txt' '$Z/fp.z.txt' &&
+  cmp -s '$Z/fp.txt' <(gzip -dc '$Z/fp.o.gz' | grep -v '^# cmd')"
+mkdir -p "$Z/shape" "$Z/shape.z"
+for d in shape shape.z; do
+  (cd "$Z/$d" && "$CSRNATSS" shape "$M/multi_cs" -regions "$OUT/threads/multi.bed" \
+    -thick q1_q9,max $([ $d = shape.z ] && echo -z) -o s > /dev/null 2>&1)
+done
+check "shape -z: the same content" zsame "$Z/shape" "$Z/shape.z"
+
+echo
 echo "$npass passed, $nfail failed"
 [ "$nfail" -eq 0 ]
