@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "homerutil.h"
+#include "pool.h"
 #include "tagdir.h"
 #include "callcs.h"
 #include "compat.h"
@@ -73,6 +74,8 @@ static void usage_findpeaks(FILE *fp) {
     "  -gsize <num>          genome size (default 2e9, or the tag directory's\n"
     "                        gsizeEstimate when smaller)\n"
     "  -homerCompat          reproduce HOMER exactly, bugs included\n"
+    "  -cpu <int>            threads, one chromosome each (default 1); the\n"
+    "                        output does not depend on it\n"
     "  -o <file|auto>        output file (default stdout; auto writes\n"
     "                        <tag directory>/tsr.txt)\n"
     "  -h                    show this help\n");
@@ -115,6 +118,8 @@ static int cmd_findpeaks(int argc, char **argv, char *cmd) {
       return EXIT_SUCCESS;
     } else if (strcmp(a, "-homerCompat") == 0) {
       homer_compat = 1;
+    } else if (strcmp(a, "-cpu") == 0) {
+      pool_set_threads(next_arg(argc, argv, &i));
     } else if (strcmp(a, "-style") == 0) {
       const char *s = next_arg(argc, argv, &i);
       if (strcmp(s, "tss") != 0 && strcmp(s, "tsr") != 0) {

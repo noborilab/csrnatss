@@ -27,6 +27,7 @@
 #include <string.h>
 #include "compat.h"
 #include "homerutil.h"
+#include "pool.h"
 #include "tsspeaks.h"
 #include "util.h"
 
@@ -943,15 +944,61 @@ void tss_print_peaks(FILE *fp, const tss_result_t *res,
   }
 }
 
+typedef struct {
+  const tss_result_t *res;
+  const tss_params_t *par;
+  const tagdir_t *td;
+  tss_result_t *part;     // one per chromosome
+  chrtags_t *ct;          // one per thread
+} cluster_job_t;
+
+static void cluster_task(void *arg, int chr, int worker) {
+  cluster_job_t *j = arg;
+  tss_result_t *part = &j->part[chr];
+  *part = *j->res;
+  part->peaks = NULL;
+  part->npeaks = part->cap = 0;
+  part->tags_used = 0.0;
+  part->num_putative = part->num_local_filtered = part->num_local_checked = 0;
+  tagdir_load_chr(j->td, chr, &j->ct[worker]);
+  tss_cluster_chr(part, j->par, j->td, chr, &j->ct[worker]);
+}
+
+// Chromosomes are clustered in parallel and merged in chrcmp order, so the
+// sums and the peak array come out as in the serial loop.
 void tss_cluster_run(tss_result_t *res, tss_params_t *par, const tagdir_t *td) {
   tss_cluster_init(res, par, td);
-  chrtags_t ct;
-  memset(&ct, 0, sizeof(ct));
+  int nw = pool_workers(td->nchr);
+  cluster_job_t j = {res, par, td,
+    xcalloc(td->nchr ? td->nchr : 1, sizeof(tss_result_t)),
+    xcalloc(nw, sizeof(chrtags_t))};
+  long *size = tagdir_file_sizes(td);
+  int *order = pool_order(size, td->nchr);
+  pool_for(td->nchr, order, cluster_task, &j);
+  for (int w = 0; w < nw; w++) chrtags_free(&j.ct[w]);
   for (int i = 0; i < td->nchr; i++) {
-    tagdir_load_chr(td, i, &ct);
-    tss_cluster_chr(res, par, td, i, &ct);
+    tss_result_t *part = &j.part[i];
+    res->tags_used += part->tags_used;
+    res->num_putative += part->num_putative;
+    res->num_local_checked += part->num_local_checked;
+    res->num_local_filtered += part->num_local_filtered;
+    if (res->npeaks + part->npeaks > res->cap) {
+      while (res->npeaks + part->npeaks > res->cap) {
+        res->cap = res->cap ? res->cap * 2 : 4096;
+      }
+      res->peaks = xrealloc(res->peaks, sizeof(tss_peak_t) * res->cap);
+    }
+    if (part->npeaks > 0) {
+      memcpy(res->peaks + res->npeaks, part->peaks,
+          sizeof(tss_peak_t) * part->npeaks);
+    }
+    res->npeaks += part->npeaks;
+    free(part->peaks);
   }
-  chrtags_free(&ct);
+  free(j.part);
+  free(j.ct);
+  free(size);
+  free(order);
   tss_cluster_finish(res, par, td);
 }
 

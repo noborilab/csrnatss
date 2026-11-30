@@ -29,6 +29,7 @@
 #include "compat.h"
 #include "homerutil.h"
 #include "perlish.h"
+#include "pool.h"
 #include "seqfreq.h"
 #include "util.h"
 
@@ -856,40 +857,74 @@ static int cmp_print(const void *a, const void *b) {
   return 0;
 }
 
+// Runs fn on each chromosome of a region library in parallel, with that
+// chromosome's tags from td (ct is NULL if td lacks the chromosome). Each
+// call changes only its own chromosome's regions.
+typedef struct {
+  plib_t *L;
+  const tagdir_t *td;
+  void (*fn)(tss_peak_t **arr, int m, const chrtags_t *ct, void *data);
+  void *data;
+  chrtags_t *ct;      // one per thread
+} lib_job_t;
+
+static void lib_chr(void *arg, int c, int worker) {
+  lib_job_t *j = arg;
+  tss_peak_t **arr = j->L->arr + j->L->first[c];
+  int m = j->L->first[c + 1] - j->L->first[c];
+  if (m == 0) return;
+  int k = tagdir_find(j->td, chrnames[c]);
+  const chrtags_t *ct = NULL;
+  if (k >= 0) {
+    tagdir_load_chr(j->td, k, &j->ct[worker]);
+    ct = &j->ct[worker];
+  }
+  j->fn(arr, m, ct, j->data);
+}
+
+static void lib_for_chr(plib_t *L, const tagdir_t *td,
+    void (*fn)(tss_peak_t **arr, int m, const chrtags_t *ct, void *data),
+    void *data) {
+  int nw = pool_workers(L->nchr);
+  lib_job_t j = {L, td, fn, data, xcalloc(nw, sizeof(chrtags_t))};
+  long *weight = xmalloc(sizeof(long) * (L->nchr ? L->nchr : 1));
+  for (int c = 0; c < L->nchr; c++) weight[c] = L->first[c + 1] - L->first[c];
+  int *order = pool_order(weight, L->nchr);
+  pool_for(L->nchr, order, lib_chr, &j);
+  for (int w = 0; w < nw; w++) chrtags_free(&j.ct[w]);
+  free(j.ct);
+  free(weight);
+  free(order);
+}
+
+static void center_chr(tss_peak_t **arr, int m, const chrtags_t *ct,
+    void *data) {
+  (void)data;
+  const int half = 200, frag = 1;
+  tss_set_tag_size_ref_pos(arr, m, -half - frag, half + frag);
+  for (int i = 0; i < m; i++) arr[i]->nrtags = 0;
+  if (ct != NULL) tss_add_tag_library(arr, m, ct);
+  for (int i = 0; i < m; i++) tss_center_peak(arr[i], frag);
+  tss_free_peak_tags(arr, m);
+  if (ct != NULL) {
+    int maxp = (int)ct->apparent_size;
+    for (int i = 0; i < m; i++) {
+      tss_peak_t *p = arr[i];
+      if (p->start < 1) p->start = 1;
+      if (p->end < 1) p->end = 1;
+      if (p->start > maxp) p->start = maxp;
+      if (p->end > maxp) p->end = maxp;
+    }
+  }
+}
+
 // getPeakTags -center -fragLength 1 -start -200 -end 200 -strand +
 // -tagAdjust 0, returning the regions in PeakLibrary::print order, which
 // later steps depend on.
 static void center_regions(const regv_t *in, const tagdir_t *td, regv_t *out) {
   plib_t L;
   plib_build(&L, in);
-  chrtags_t ct;
-  memset(&ct, 0, sizeof(ct));
-  const int half = 200, frag = 1;
-  for (int c = 0; c < L.nchr; c++) {
-    tss_peak_t **arr = L.arr + L.first[c];
-    int m = L.first[c + 1] - L.first[c];
-    if (m == 0) continue;
-    tss_set_tag_size_ref_pos(arr, m, -half - frag, half + frag);
-    int k = tagdir_find(td, chrnames[c]);
-    for (int i = 0; i < m; i++) arr[i]->nrtags = 0;
-    if (k >= 0) {
-      tagdir_load_chr(td, k, &ct);
-      tss_add_tag_library(arr, m, &ct);
-    }
-    for (int i = 0; i < m; i++) tss_center_peak(arr[i], frag);
-    tss_free_peak_tags(arr, m);
-    if (k >= 0) {
-      int maxp = (int)ct.apparent_size;
-      for (int i = 0; i < m; i++) {
-        tss_peak_t *p = arr[i];
-        if (p->start < 1) p->start = 1;
-        if (p->end < 1) p->end = 1;
-        if (p->start > maxp) p->start = maxp;
-        if (p->end > maxp) p->end = maxp;
-      }
-    }
-  }
-  chrtags_free(&ct);
+  lib_for_chr(&L, td, center_chr, NULL);
 
   // Hashtable keys (hash % (lines + 1000), then insertion order) sorted by
   // sortPeakNames; the value column is "E", so all values tie.
@@ -920,6 +955,17 @@ static void center_regions(const regv_t *in, const tagdir_t *td, regv_t *out) {
   plib_free(&L);
 }
 
+static void count_chr(tss_peak_t **arr, int m, const chrtags_t *ct,
+    void *data) {
+  double *out = data;
+  // The two setPeakTagSize sorts after the one in plib_build()
+  tss_sort_chr(arr, m);
+  tss_sort_chr(arr, m);
+  if (ct == NULL) return;
+  tss_count_tags(arr, m, ct);
+  for (int i = 0; i < m; i++) out[arr[i]->pid] = arr[i]->cnt;
+}
+
 // getPeakTags counts, as in quantify() in callcs.c
 static void count_regions(const regv_t *v, const tagdir_t *td, double *out) {
   plib_t L;
@@ -930,22 +976,7 @@ static void count_regions(const regv_t *v, const tagdir_t *td, double *out) {
     p->tag_end = p->ref_pos + 75;
     out[i] = 0.0;
   }
-  chrtags_t ct;
-  memset(&ct, 0, sizeof(ct));
-  for (int c = 0; c < L.nchr; c++) {
-    tss_peak_t **arr = L.arr + L.first[c];
-    int m = L.first[c + 1] - L.first[c];
-    if (m == 0) continue;
-    // The two setPeakTagSize sorts after the one in plib_build()
-    tss_sort_chr(arr, m);
-    tss_sort_chr(arr, m);
-    int k = tagdir_find(td, chrnames[c]);
-    if (k < 0) continue;
-    tagdir_load_chr(td, k, &ct);
-    tss_count_tags(arr, m, &ct);
-    for (int i = 0; i < m; i++) out[arr[i]->pid] = arr[i]->cnt;
-  }
-  chrtags_free(&ct);
+  lib_for_chr(&L, td, count_chr, out);
   plib_free(&L);
 }
 

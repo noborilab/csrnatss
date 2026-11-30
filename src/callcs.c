@@ -31,6 +31,7 @@
 #include "compat.h"
 #include "homerutil.h"
 #include "perlish.h"
+#include "pool.h"
 #include "seqfreq.h"
 #include "tagdir.h"
 #include "tsspeaks.h"
@@ -81,7 +82,9 @@ static void usage_call(FILE *fp) {
     "  -biThreshold <#>        antisense signal for bidirectional (default 2)\n"
     "  -dist <#>               distance from a TSS considered distal (500)\n"
     "  -stableThreshold, -senseRegion, -rnaRegion, -maxRNALog2Fold,\n"
-    "  -minDistDiff, -noFilterRNA, -rnaseqStrand, -metagene (without -gtf), -cpu\n"
+    "  -cpu <#>                threads, one chromosome each (default 1); the\n"
+    "                          output does not depend on it\n"
+    "  -minDistDiff, -noFilterRNA, -rnaseqStrand, -metagene (without -gtf)\n"
     "                          accepted; without -rna they only change the\n"
     "                          report or have no effect, as in HOMER\n"
     "\n"
@@ -100,6 +103,61 @@ typedef struct {
 // getPeakTags sorts each chromosome's regions three times (after reading and
 // after each setPeakTagSize call) before ChrPeaks::countPeakTagsLowMemory.
 // The repeats matter, because qsort() can move ties in a sorted array.
+// Chromosomes are counted in parallel; each writes only its own peaks.
+typedef struct {
+  const tagdir_t *dir, *cs;
+  const tss_result_t *res;
+  window_t *const *win;
+  int nwin;
+  double **out;
+  const int *order, *first;
+  tss_peak_t *reg;
+  tss_peak_t **arr;
+  int *idx;
+  chrtags_t *ct;      // one per thread
+} quant_job_t;
+
+static void quantify_chr(void *arg, int c, int worker) {
+  quant_job_t *q = arg;
+  int lo = q->first[c], hi = q->first[c + 1];
+  if (lo == hi) return;
+  int dc = -1;
+  for (int k = 0; k < q->dir->nchr; k++) {
+    if (strcmp(q->dir->chr[k], q->cs->chr[c]) == 0) {
+      dc = k;
+      break;
+    }
+  }
+  if (dc < 0) return;
+  chrtags_t *ct = &q->ct[worker];
+  tagdir_load_chr(q->dir, dc, ct);
+  tss_peak_t *reg = q->reg + lo;
+  tss_peak_t **arr = q->arr + lo;
+  int *idx = q->idx + lo;
+  for (int w = 0; w < q->nwin; w++) {
+    int m = 0;
+    for (int k = lo; k < hi; k++) {
+      int i = q->order[k];
+      const window_t *x = &q->win[w][i];
+      if (!x->keep) continue;
+      tss_peak_t *r = &reg[m];
+      memset(r, 0, sizeof(*r));
+      r->start = x->start;
+      r->end = x->end;
+      r->tag_start = x->start;
+      r->tag_end = x->end;
+      r->strand = x->strand;
+      arr[m] = r;
+      idx[m] = i;
+      m++;
+    }
+    for (int k = 0; k < m; k++) reg[k].pid = idx[k];
+    for (int t = 0; t < 3; t++) tss_sort_chr(arr, m);
+    tss_count_tags(arr, m, ct);
+    for (int k = 0; k < m; k++) q->out[w][arr[k]->pid] = arr[k]->cnt;
+  }
+}
+
 static void quantify(const tagdir_t *dir, const tss_result_t *res,
     const tagdir_t *cs, window_t *const *win, int nwin, double **out) {
   int n = res->npeaks;
@@ -115,50 +173,23 @@ static void quantify(const tagdir_t *dir, const tss_result_t *res,
   for (int w = 0; w < nwin; w++) {
     for (int i = 0; i < n; i++) out[w][i] = 0.0;
   }
-  tss_peak_t *reg = xcalloc(n ? n : 1, sizeof(tss_peak_t));
-  tss_peak_t **arr = xmalloc(sizeof(tss_peak_t *) * (n ? n : 1));
-  int *idx = xmalloc(sizeof(int) * (n ? n : 1));
-  chrtags_t ct;
-  memset(&ct, 0, sizeof(ct));
-  for (int c = 0; c < cs->nchr; c++) {
-    int lo = first[c], hi = first[c + 1];
-    if (lo == hi) continue;
-    int dc = -1;
-    for (int k = 0; k < dir->nchr; k++) {
-      if (strcmp(dir->chr[k], cs->chr[c]) == 0) {
-        dc = k;
-        break;
-      }
-    }
-    if (dc < 0) continue;
-    tagdir_load_chr(dir, dc, &ct);
-    for (int w = 0; w < nwin; w++) {
-      int m = 0;
-      for (int k = lo; k < hi; k++) {
-        int i = order[k];
-        const window_t *x = &win[w][i];
-        if (!x->keep) continue;
-        tss_peak_t *r = &reg[m];
-        memset(r, 0, sizeof(*r));
-        r->start = x->start;
-        r->end = x->end;
-        r->tag_start = x->start;
-        r->tag_end = x->end;
-        r->strand = x->strand;
-        arr[m] = r;
-        idx[m] = i;
-        m++;
-      }
-      for (int k = 0; k < m; k++) reg[k].pid = idx[k];
-      for (int t = 0; t < 3; t++) tss_sort_chr(arr, m);
-      tss_count_tags(arr, m, &ct);
-      for (int k = 0; k < m; k++) out[w][arr[k]->pid] = arr[k]->cnt;
-    }
-  }
-  chrtags_free(&ct);
-  free(reg);
-  free(arr);
-  free(idx);
+  int nw = pool_workers(cs->nchr);
+  quant_job_t q = {dir, cs, res, win, nwin, out, order, first,
+    xcalloc(n ? n : 1, sizeof(tss_peak_t)),
+    xmalloc(sizeof(tss_peak_t *) * (n ? n : 1)),
+    xmalloc(sizeof(int) * (n ? n : 1)),
+    xcalloc(nw, sizeof(chrtags_t))};
+  long *weight = xmalloc(sizeof(long) * (cs->nchr ? cs->nchr : 1));
+  for (int c = 0; c < cs->nchr; c++) weight[c] = first[c + 1] - first[c];
+  int *corder = pool_order(weight, cs->nchr);
+  pool_for(cs->nchr, corder, quantify_chr, &q);
+  for (int w = 0; w < nw; w++) chrtags_free(&q.ct[w]);
+  free(q.ct);
+  free(q.reg);
+  free(q.arr);
+  free(q.idx);
+  free(weight);
+  free(corder);
   free(order);
   free(first);
 }
@@ -193,12 +224,32 @@ static void close_out(FILE *fp, const char *path) {
 }
 
 // Stands in for HOMER's temporary file "random number", derived from the
-// command line so that repeated runs give identical files.
+// command line so that repeated runs give identical files. "-cpu <n>" is
+// left out, so that the thread count changes nothing but the "cmd =" line.
 static double run_number(const char *cmd) {
   unsigned long long h = 1469598103934665603ULL;
-  for (const char *c = cmd; *c; c++) {
-    h ^= (unsigned char)*c;
-    h *= 1099511628211ULL;
+  int first = 1, skip = 0;
+  const char *c = cmd;
+  while (*c) {
+    const char *e = strchr(c, ' ');
+    size_t len = e ? (size_t)(e - c) : strlen(c);
+    if (skip) {
+      skip = 0;
+    } else if (len == 4 && strncmp(c, "-cpu", 4) == 0) {
+      skip = 1;
+    } else {
+      if (!first) {
+        h ^= (unsigned char)' ';
+        h *= 1099511628211ULL;
+      }
+      for (size_t k = 0; k < len; k++) {
+        h ^= (unsigned char)c[k];
+        h *= 1099511628211ULL;
+      }
+      first = 0;
+    }
+    c += len;
+    if (*c == ' ') c++;
   }
   return (double)(h >> 11) / 9007199254740992.0;
 }
@@ -264,12 +315,14 @@ int cmd_call(int argc, char **argv, const char *cmd) {
       continue;
     }
     // -maxRNALog2Fold and -rnaseqStrand need -rna, -minDistDiff only changes
-    // a warning, -cpu only sets parallelism, and the Perl script never acts
-    // on -noFilterRNA.
+    // a warning, and the Perl script never acts on -noFilterRNA.
     if (strcmp(a, "-minDistDiff") == 0 || strcmp(a, "-maxRNALog2Fold") == 0 ||
-        strcmp(a, "-rnaseqStrand") == 0 || strcmp(a, "-cpu") == 0) {
+        strcmp(a, "-rnaseqStrand") == 0) {
       if (i + 1 >= argc) quit("Missing value for %s", a);
       i++;
+    } else if (strcmp(a, "-cpu") == 0) {
+      if (i + 1 >= argc) quit("Missing value for %s", a);
+      pool_set_threads(argv[++i]);
     } else if (strcmp(a, "-fisherExact") == 0) {
       o.fisher = 1;
     } else if (strcmp(a, "-includeSingleExons") == 0) {
