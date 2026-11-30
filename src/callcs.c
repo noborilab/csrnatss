@@ -170,6 +170,7 @@ typedef struct {
   char rcs[48], rin[48];        // rev-csRNA, rev-csRNAinput
   char fold[40], revfold[40];
   double foldv;                 // unrounded, as Perl compares it
+  double csv, rcsv;             // normalized counts as used in comparisons
   int has_rev;
   int good;
   char status[32];
@@ -370,10 +371,10 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   // 994) can both die before any output exists.
   for (int i = 0; i < n; i++) {
     row_t *r = &rows[i];
-    normalized_count(r->cs, sizeof(r->cs), cs_counts[0][i], cs_tot);
+    r->csv = normalized_count(r->cs, sizeof(r->cs), cs_counts[0][i], cs_tot);
     if (ti) {
-      normalized_count(r->in, sizeof(r->in), in_counts[0][i], in_tot);
-      r->foldv = perl_log2_ratio(perl_num(r->cs), perl_num(r->in), pc, 360);
+      double inv = normalized_count(r->in, sizeof(r->in), in_counts[0][i], in_tot);
+      r->foldv = perl_log2_ratio(r->csv, inv, pc, 360);
       perl_fmt(r->foldv, r->fold, sizeof(r->fold));
     } else {
       snprintf(r->in, sizeof(r->in), "na");
@@ -421,13 +422,13 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     row_t *r = &rows[i];
     if (!wanti[i].keep) continue;
     r->has_rev = 1;
-    normalized_count(r->rcs, sizeof(r->rcs), cs_counts[1][i], cs_tot);
+    r->rcsv = normalized_count(r->rcs, sizeof(r->rcs), cs_counts[1][i], cs_tot);
     if (ti) {
       normalized_count(r->rin, sizeof(r->rin), in_counts[1][i], in_tot);
     } else {
       snprintf(r->rin, sizeof(r->rin), "na");
     }
-    perl_fmt(perl_log2_ratio(perl_num(r->cs), perl_num(r->rcs), pc, 994),
+    perl_fmt(perl_log2_ratio(r->csv, r->rcsv, pc, 994),
         r->revfold, sizeof(r->revfold));
   }
   for (int i = 0; i < n; i++) {
@@ -452,7 +453,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     if (good && r->distal) ndistal++;
     // Without RNA-seq every cluster is unstable (U), and a bidirectional one
     // gets a second U because its antisense RNA level is 'na'.
-    r->bi = r->has_rev && perl_num(r->rcs) > bi_thresh;
+    r->bi = r->has_rev && r->rcsv > bi_thresh;
     snprintf(r->re, sizeof(r->re), r->bi ? "UU" : "U");
     if (good) {
       if (r->bi) {

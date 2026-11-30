@@ -1418,9 +1418,8 @@ void annot_run(const annot_opts_t *o, const tss_result_t *res,
     for (int i = 0; i < sized.n; i++) {
       int c = strmap_get(&cls, sized.r[i].name);
       if (c < 0) continue;
-      normalized_count(bcs, sizeof(bcs), ccs[i], cs_tot);
-      normalized_count(bin, sizeof(bin), cin[i], in_tot);
-      double vcs = perl_num(bcs), vin = perl_num(bin);
+      double vcs = normalized_count(bcs, sizeof(bcs), ccs[i], cs_tot);
+      double vin = normalized_count(bin, sizeof(bin), cin[i], in_tot);
       double fold = perl_log2_ratio(vcs, vin, o->pc, 699);
       if (vcs + vin < MIN_CSRNA_RATIO) continue;
       if (c == 1) tss[nx++] = fold;

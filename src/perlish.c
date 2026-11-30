@@ -29,6 +29,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "compat.h"
 #include "perlish.h"
 #include "util.h"
 
@@ -181,15 +182,22 @@ void adjust_region(const adjust_t *a, long s, long e, int minus,
 
 // annotatePeaks.pl scales getPeakTags' "%.2f" count by 1e7/total and prints
 // it with "%.2f" again (unscaled for a total below 1).
-void normalized_count(char *buf, size_t n, double count,
-    double total) {
+double normalized_count(char *buf, size_t n, double count, double total) {
   char raw[64];
   snprintf(raw, sizeof(raw), "%.2f", count);
+  double v = count;
   if (total < 1) {
     snprintf(buf, n, "%s", raw);
-    return;
+  } else {
+    double ratio = NORM_VALUE / total;
+    if (fixed(FIX_ROUNDING)) {
+      v = count * ratio;
+      snprintf(buf, n, "%.2f", v);
+      return v;
+    }
+    snprintf(buf, n, "%.2f", perl_num(raw) * ratio);
   }
-  double ratio = NORM_VALUE / total;
-  snprintf(buf, n, "%.2f", perl_num(raw) * ratio);
+  // HOMER goes on from the printed value.
+  return fixed(FIX_ROUNDING) ? v : perl_num(buf);
 }
 

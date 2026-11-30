@@ -35,6 +35,8 @@ enum {
   FIX_TIES = 1u << 0,
   // mergePeaks -d: re-sort after resizing so every overlap is found.
   FIX_COBOUND = 1u << 1,
+  // Ratios from unrounded normalized counts, not from their printed form.
+  FIX_ROUNDING = 1u << 2,
   FIX_ALL = ~0u
 };
 

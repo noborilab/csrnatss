@@ -50,6 +50,8 @@ adjust_t adjust_spec(const char *spec, const char *what);
 void adjust_region(const adjust_t *a, long s, long e, int minus,
     long *ns, long *ne);
 
-void normalized_count(char *buf, size_t n, double count, double total);
+// Writes the normalized count as annotatePeaks.pl prints it and returns the
+// value later steps use: the printed one in HOMER, unrounded by default.
+double normalized_count(char *buf, size_t n, double count, double total);
 
 #endif

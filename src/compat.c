@@ -36,6 +36,7 @@ static const struct {
   {"all", FIX_ALL},
   {"ties", FIX_TIES},
   {"cobound", FIX_COBOUND},
+  {"rounding", FIX_ROUNDING},
 };
 
 void compat_set(int homer_compat) {
