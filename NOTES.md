@@ -214,6 +214,27 @@ With `-gtf`, the details that decide the result are reproduced as well:
   gene ID, which is why the type can be empty or `NA`; HOMER applies it in
   hash order and csrnatss in file order.
 
+### Threads
+
+With `-cpu <n>`, both commands work on up to n chromosomes at a time with POSIX
+threads: the clustering, the window counts for csRNA, input and antisense, the
+centring and counting of the annotation regions, and in default mode the
+sequence extraction for the frequency file. Each chromosome writes only its own
+results, and whatever combines chromosomes (the tag totals, the peak list, the
+genome-wide sorts, the threshold and the report) runs afterwards in the serial
+code's order, so the files are identical for every n in both modes, apart from
+the `cmd =` line of `stats.txt`, which records the command (the "Random number
+used" ignores `-cpu`). The frequency counts are sums of whole numbers, which are
+exact in any order. Progress messages on stderr may come in a different order.
+
+Some parts stay serial: reading the GTF and building the annotation regions,
+the `mergePeaks` overlaps, the threshold choice and the splice donor extraction
+(a few bases per exon, with results that depend on their order). With
+`-homerCompat` the frequency file is extracted serially too, since it
+reproduces the line-by-line reader of `homerTools extract` with its quirks
+rather than reading whole chromosomes. Each thread holds one chromosome's tags
+or sequence at a time, so memory grows with n but not with the genome size.
+
 ### Compressed tag directories
 
 Unlike HOMER, csrnatss also reads tag directories whose chromosome files are

@@ -11,7 +11,7 @@ faster in a fraction of the memory. By default it fixes a few HOMER bugs; with
 
 ## Installation
 
-Requires gcc/clang, GNU Make and zlib. Tested on macOS.
+Requires gcc/clang, GNU Make, zlib and POSIX threads. Tested on macOS.
 
 ```sh
 git clone https://github.com/noborilab/csrnatss
@@ -73,6 +73,10 @@ deterministically, and the "Random number used" line in `stats.txt` is derived f
 the command line, so repeated runs give identical files.
 
 csrnatss also reads gzipped tag files (`<chr>.tags.tsv.gz`), with the same results.
+
+With `-cpu <n>` (in both commands), csrnatss works on up to n chromosomes at a time
+using threads. The output does not depend on n, and memory grows with the number of
+chromosomes held at once (see [NOTES.md](NOTES.md#threads)).
 
 ## Credits
 

@@ -1,3 +1,16 @@
+CHANGES IN VERSION 0.5.0 (2026-11-30)
+-------------------------------------
+
+* -cpu now works: `call` (which accepted and ignored it) and `findpeaks`
+  process up to that many chromosomes at a time with POSIX threads, with
+  identical output for any value in both modes. On the six Arabidopsis
+  shoot pairs with -gtf and a genome, -cpu 4 runs 2.2 to 2.5 times faster
+  than -cpu 1, using 1.4 to 1.8 times the memory; the largest chromosome
+  and the serial annotation steps limit the gain beyond that.
+
+* New tests of -cpu 1, 2, 4 and 8 on a multi-chromosome case, and a
+  ThreadSanitizer build (make tsan).
+
 CHANGES IN VERSION 0.4.0 (2026-11-30)
 -------------------------------------
 
