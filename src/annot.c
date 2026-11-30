@@ -360,7 +360,9 @@ static void build_gene_table(gtfdata_t *g) {
       if (type[0]) set_str(&g->gene_types[gk], type);
     }
     if (strmap_get(&g->genemap, id) < 0) {
-      gene_new(g, gid, name, type);
+      // HOMER writes this entry under $gid instead of $id, wiping the gene's
+      // name and type.
+      if (!fixed(FIX_GENES)) gene_new(g, gid, name, type);
       gene_new(g, id, "", "NA");
     }
     int ik = strmap_get(&g->genemap, id);
