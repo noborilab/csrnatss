@@ -40,6 +40,7 @@ static const struct {
   {"negstart", FIX_NEGSTART},
   {"sequence", FIX_SEQUENCE},
   {"report", FIX_REPORT},
+  {"edges", FIX_EDGES},
 };
 
 void compat_set(int homer_compat) {

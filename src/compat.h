@@ -44,6 +44,8 @@ enum {
   // No Perl deaths: -pseudoCount must be positive, the report is complete
   // (NA where undefined) when no cluster is valid.
   FIX_REPORT = 1u << 5,
+  // A read at the start of several identical windows counts in all of them.
+  FIX_EDGES = 1u << 6,
   FIX_ALL = ~0u
 };
 

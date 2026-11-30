@@ -281,7 +281,9 @@ void tss_count_tags(tss_peak_t **arr, int n, const chrtags_t *ct) {
     for (int j = pi; j < n; j++) {
       if (arr[j]->strand != d) continue;
       if (p >= arr[j]->tag_start && p <= arr[j]->tag_end) arr[j]->cnt += v;
-      if (p <= arr[j]->tag_start) break;
+      // HOMER stops after the first window starting at p, so a second
+      // window starting there misses the read.
+      if (fixed(FIX_EDGES) ? p < arr[j]->tag_start : p <= arr[j]->tag_start) break;
     }
   }
   free(fin);
@@ -325,7 +327,9 @@ void tss_add_tag_library(tss_peak_t **arr, int n, const chrtags_t *ct) {
       if (p >= arr[j]->tag_start && p <= arr[j]->tag_end) {
         peak_add_tag(arr[j], &ct->tags[i]);
       }
-      if (p <= arr[j]->tag_start) break;
+      // HOMER stops after the first window starting at p, so a second
+      // window starting there misses the read.
+      if (fixed(FIX_EDGES) ? p < arr[j]->tag_start : p <= arr[j]->tag_start) break;
     }
   }
   free(fin);
