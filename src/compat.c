@@ -35,6 +35,7 @@ static const struct {
 } fix_names[] = {
   {"all", FIX_ALL},
   {"ties", FIX_TIES},
+  {"cobound", FIX_COBOUND},
 };
 
 void compat_set(int homer_compat) {

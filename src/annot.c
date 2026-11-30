@@ -780,6 +780,18 @@ static void cobound(plib_t *ref, plib_t **sets, int nsets, int maxdist,
         p->start = mid - half;
         p->end = mid + half;
       }
+      // HOMER scans the arrays in their old order, which no longer sorts
+      // them by start, and misses overlaps; sorting again finds them all.
+      if (fixed(FIX_COBOUND)) {
+        plib_t *L = all[k];
+        for (int i = 0; i < L->n; i++) {
+          L->pk[i].tag_start = L->pk[i].start;
+          L->pk[i].tag_end = L->pk[i].end;
+        }
+        for (int c = 0; c < L->nchr; c++) {
+          tss_sort_chr(L->arr + L->first[c], L->first[c + 1] - L->first[c]);
+        }
+      }
     }
   }
   const int safe = 1;
