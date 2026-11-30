@@ -21,30 +21,47 @@
  *
  */
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "tagfile.h"
 
+#define TAGFILE_GZBUFFER (256 * 1024)
+
 tagfile_t *tagfile_open(const char *path) {
-  FILE *fp = fopen(path, "r");
-  if (fp == NULL) return NULL;
+  gzFile gz = gzopen(path, "rb");
+  if (gz == NULL) return NULL;
+  gzbuffer(gz, TAGFILE_GZBUFFER);
   tagfile_t *tf = malloc(sizeof(tagfile_t));
   if (tf == NULL) {
-    fclose(fp);
+    gzclose(gz);
     return NULL;
   }
-  tf->fp = fp;
+  tf->gz = gz;
   tf->path = strdup(path);
   return tf;
 }
 
+// gzgets() stops after a newline or size - 1 bytes, exactly like fgets().
+// At the end of the data gzerror() reports Z_OK; anything else (a corrupt
+// or truncated gzip stream gives Z_DATA_ERROR or Z_BUF_ERROR) is fatal, so
+// a damaged file can never pass for a shorter one.
 char *tagfile_gets(tagfile_t *tf, char *buf, int size) {
-  return fgets(buf, size, tf->fp);
+  char *r = gzgets(tf->gz, buf, size);
+  if (r == NULL) {
+    int err = Z_OK;
+    const char *msg = gzerror(tf->gz, &err);
+    if (err != Z_OK) {
+      fprintf(stderr, "[E::tagfile_gets] Error reading %s: %s\n", tf->path, msg);
+      exit(EXIT_FAILURE);
+    }
+  }
+  return r;
 }
 
 void tagfile_close(tagfile_t *tf) {
   if (tf == NULL) return;
-  fclose(tf->fp);
+  gzclose(tf->gz);
   free(tf->path);
   free(tf);
 }

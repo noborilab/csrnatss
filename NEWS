@@ -1,3 +1,10 @@
+CHANGES IN VERSION 0.2.0 (in development)
+-----------------------------------------
+
+* Tag directories may hold gzip-compressed chromosome files
+  (<chr>.tags.tsv.gz, one or several gzip members), read through zlib with
+  output identical to the uncompressed directory. zlib is now required.
+
 CHANGES IN VERSION 0.1.0 (2026-11-30)
 -------------------------------------
 

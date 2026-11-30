@@ -13,10 +13,13 @@
 #   CSRNATSS_TEST_SYNTH    directory of small synthetic tag directories
 #
 # Edge-case directories are generated from the first set by
-# make_edge_dirs.sh.
+# make_edge_dirs.sh, and the gzip set holds gzipped copies of a few
+# directories (one of them with a multi-member file), compared with HOMER on
+# the uncompressed originals.
 #   CSRNATSS_TEST_OUT      scratch directory for outputs (default tests/_out)
 #   CSRNATSS_TEST_JOBS     parallel jobs (default: number of CPUs)
-#   CSRNATSS_TEST_SETS     sets to run (default "updated bam2td synthetic edge")
+#   CSRNATSS_TEST_SETS     sets to run (default "updated bam2td synthetic edge
+#                          gzip")
 #   CSRNATSS_TEST_QUICK=1  only run the pipeline's parameters (-size 100 -L 2
 #                          -ntagThreshold 3)
 #
@@ -36,7 +39,7 @@ JOBS=${CSRNATSS_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
 if [ -z "${BAM2TD:-}" ]; then
   if [ -x "$HOME/bam2td/bam2td" ]; then BAM2TD="$HOME/bam2td/bam2td"; else BAM2TD=$(command -v bam2td || true); fi
 fi
-SETS=${CSRNATSS_TEST_SETS:-"updated bam2td synthetic edge"}
+SETS=${CSRNATSS_TEST_SETS:-"updated bam2td synthetic edge gzip"}
 LIBS="DS_csrna1 DS_csrna2 DS_input1 DS_input2 hen2_csrna1 hen2_csrna2 hen2_input1 hen2_input2"
 
 if [ ! -x "$CSRNATSS" ]; then
@@ -129,25 +132,68 @@ else
 fi
 add_set edge "$EDGE" unsorted pairedend fractional chrnames longreads nogsize
 
+# gzip: csrnatss reads <chr>.tags.tsv.gz, HOMER reads the plain original.
+gzip_copy() {  # gzip_copy <source dir> <dest dir> [multi]
+  local src=$1 dst=$2 f
+  rm -rf "$dst"
+  mkdir -p "$dst"
+  cp "$src/tagInfo.txt" "$dst/"
+  for f in "$src"/*.tags.tsv; do
+    if [ "${3:-}" = multi ]; then
+      # Two gzip members per file, which zlib reads as one stream.
+      local n
+      n=$(( $(wc -l < "$f") / 2 + 1 ))
+      head -n "$n" "$f" | gzip -n > "$dst/$(basename "$f").gz"
+      tail -n +"$((n + 1))" "$f" | gzip -n >> "$dst/$(basename "$f").gz"
+    else
+      gzip -n -c "$f" > "$dst/$(basename "$f").gz"
+    fi
+  done
+}
+case " $SETS " in *" gzip "*)
+  GZ="$OUT/gzip"
+  for spec in "$UPDATED/DS_csrna2:" "$UPDATED/hen2_input1:multi" \
+      "$SYNTH/condA_csrna1:" "$EDGE/unsorted:multi"; do
+    src=${spec%:*}
+    [ -f "$src/tagInfo.txt" ] || continue
+    gzip_copy "$src" "$GZ/$(basename "$src")" "${spec##*:}"
+    for args in "${GRID[@]}" ${EXTRA[@]+"${EXTRA[@]}"}; do
+      printf '%s\t%s\t%s\t%s\n' gzip "$GZ/$(basename "$src")" "$args" "$src" >> "$JOBLIST"
+    done
+  done
+  ;;
+esac
+
 NJOBS=$(wc -l < "$JOBLIST" | tr -d ' ')
 echo "Running $NJOBS comparisons with $JOBS parallel jobs"
 
-export CSRNATSS FINDPEAKS OUT RESULTS
-run_one() {
-  local label td args id ref new
+export CSRNATSS FINDPEAKS OUT RESULTS JOBLIST
+run_one() {  # run_one <line number in JOBLIST>
+  local job label td args id ref new
+  job=$(sed -n "$1p" "$JOBLIST")
+  set -- "$job"
+  local reftd skip='^# cmd = '
   label=$(printf '%s' "$1" | cut -f1)
   td=$(printf '%s' "$1" | cut -f2)
   args=$(printf '%s' "$1" | cut -f3)
+  # An optional fourth field names a different directory for HOMER (the
+  # uncompressed original of a gzipped copy); the paths then differ too.
+  reftd=$(printf '%s' "$1" | cut -f4)
+  if [ -z "$reftd" ]; then
+    reftd=$td
+  else
+    skip='^# cmd = \|^# tag directory = '
+  fi
   id="$label.$(basename "$td").$(printf '%s' "$args" | tr -c 'A-Za-z0-9.\n' '_')"
   ref="$OUT/$id.homer.txt"
   new="$OUT/$id.csrnatss.txt"
   # shellcheck disable=SC2086
-  "$FINDPEAKS" "$td" -style tss $args > "$ref" 2> "$ref.log"
+  "$FINDPEAKS" "$reftd" -style tss $args > "$ref" 2> "$ref.log"
   # shellcheck disable=SC2086
   "$CSRNATSS" findpeaks "$td" -style tss $args > "$new" 2> "$new.log"
   local rc=$?
   # Only the "# cmd =" line may differ (it names the program).
-  if [ $rc -eq 0 ] && cmp -s <(grep -v '^# cmd = ' "$ref") <(grep -v '^# cmd = ' "$new"); then
+  if [ $rc -eq 0 ] && cmp -s <(grep -v "$skip" "$ref") <(grep -v "$skip" "$new"); then
     printf 'PASS\t%s\t%s\t%s\t%s\n' "$label" "$(basename "$td")" "$args" \
       "$(grep -vc '^#' "$new")" >> "$RESULTS"
     rm -f "$ref" "$new" "$ref.log" "$new.log"
@@ -158,19 +204,25 @@ run_one() {
 }
 export -f run_one
 
-tr '\n' '\0' < "$JOBLIST" | xargs -0 -P "$JOBS" -I{} bash -c 'run_one "$1"' _ {}
+# Jobs are passed by number: macOS xargs limits -I replacements to 255 bytes.
+seq 1 "$NJOBS" | xargs -P "$JOBS" -I{} bash -c 'run_one "$1"' _ {}
 
 npass=$(grep -c '^PASS' "$RESULTS" || true)
 nfail=$(grep -c '^FAIL' "$RESULTS" || true)
+nmissing=$((NJOBS - npass - nfail))
 echo
 echo "Per set (comparisons passed / run):"
-for label in updated bam2td synthetic edge; do
+for label in updated bam2td synthetic edge gzip; do
   t=$(awk -F'\t' -v l="$label" '$2==l' "$RESULTS" | wc -l | tr -d ' ')
   p=$(awk -F'\t' -v l="$label" '$1=="PASS" && $2==l' "$RESULTS" | wc -l | tr -d ' ')
   [ "$t" -gt 0 ] && echo "  $label: $p / $t"
 done
 echo
 echo "$npass passed, $nfail failed (details in $RESULTS)"
+if [ "$nmissing" -ne 0 ]; then
+  echo "$nmissing comparisons did not report a result" >&2
+  exit 1
+fi
 if [ "$nfail" -gt 0 ]; then
   echo "Failures (outputs kept in $OUT):"
   grep '^FAIL' "$RESULTS" | cut -f2-5

@@ -51,6 +51,7 @@ typedef struct tagdir_s {
   int methyl_c;               // mC=true
   int nchr;
   char **chr;                 // sorted with homer_chrcmp()
+  char **path;                // tag file of each chromosome
 } tagdir_t;
 
 typedef struct chrtags_s {

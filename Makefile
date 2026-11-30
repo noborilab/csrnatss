@@ -14,6 +14,10 @@
 #   You should have received a copy of the GNU General Public License
 #   along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+# zlib is linked dynamically (-lz). To use one outside the default search
+# path, e.g. from a conda environment, pass its locations:
+#   make CPPFLAGS=-I$$CONDA_PREFIX/include LDFLAGS="-L$$CONDA_PREFIX/lib -Wl,-rpath,$$CONDA_PREFIX/lib"
+#
 # Never add -ffast-math or -ffp-contract=off/fast here: matching HOMER's
 # output to the last digit relies on the compiler's default floating point
 # behaviour, which is what HOMER itself is built with.
@@ -22,7 +26,7 @@
 
 CC      ?=cc
 CFLAGS  +=-std=gnu99 -Isrc
-LDLIBS  +=-lm
+LDLIBS  +=-lz -lm
 PREFIX  ?=/usr/local
 BINDIR  ?=bin
 TESTDIR  =./tests
@@ -39,7 +43,7 @@ objects := $(patsubst %.c,%.o,$(wildcard src/*.c))
 headers := $(wildcard src/*.h)
 
 src/%.o: src/%.c $(headers)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 csrnatss: $(objects)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(objects) -o $@ $(LDLIBS)

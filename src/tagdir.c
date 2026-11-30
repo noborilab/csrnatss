@@ -32,8 +32,10 @@
 
 #define MAX_COLS 16
 
-static int chrcmp_qsort(const void *a, const void *b) {
-  return homer_chrcmp(*(char *const *)a, *(char *const *)b);
+static char **sort_names = NULL;
+
+static int chrcmp_index(const void *a, const void *b) {
+  return homer_chrcmp(sort_names[*(const int *)a], sort_names[*(const int *)b]);
 }
 
 // TagLibrary::readTagInfo. Only the keys that can influence findPeaks with
@@ -106,31 +108,80 @@ tagdir_t *tagdir_open(const char *dir) {
   if (d == NULL) quit("Could not open directory %s", dir);
   struct dirent *e;
   int cap = 0;
+  int *gz = NULL;
   while ((e = readdir(d)) != NULL) {
+    // TagLibrary::readTagDirectory takes every "<chr>.tags.tsv" file (the
+    // test is on the suffix, so even ".tags.tsv" alone names chromosome "").
+    // HOMER cannot read gzip-compressed tag files; here "<chr>.tags.tsv.gz"
+    // is accepted as well and gives exactly the same results.
     const char *f = e->d_name;
     size_t flen = strlen(f);
-    if (flen < 9) continue;
-    if (strcmp(".tags.tsv", f + flen - 9) != 0) continue;
+    size_t clen;
+    int is_gz;
+    if (flen >= 9 && strcmp(".tags.tsv", f + flen - 9) == 0) {
+      clen = flen - 9;
+      is_gz = 0;
+    } else if (flen >= 12 && strcmp(".tags.tsv.gz", f + flen - 12) == 0) {
+      clen = flen - 12;
+      is_gz = 1;
+    } else {
+      continue;
+    }
+    int dup = -1;
+    for (int i = 0; i < td->nchr; i++) {
+      if (strlen(td->chr[i]) == clen && strncmp(td->chr[i], f, clen) == 0) {
+        dup = i;
+        break;
+      }
+    }
+    if (dup >= 0) {
+      quit("%s has both %.*s.tags.tsv and %.*s.tags.tsv.gz; remove one of them",
+          dir, (int)clen, f, (int)clen, f);
+    }
     if (td->nchr == cap) {
       cap = cap ? cap * 2 : 64;
       td->chr = xrealloc(td->chr, sizeof(char *) * cap);
+      gz = xrealloc(gz, sizeof(int) * cap);
     }
-    td->chr[td->nchr] = xmalloc(flen - 8);
-    memcpy(td->chr[td->nchr], f, flen - 9);
-    td->chr[td->nchr][flen - 9] = '\0';
+    td->chr[td->nchr] = xmalloc(clen + 1);
+    memcpy(td->chr[td->nchr], f, clen);
+    td->chr[td->nchr][clen] = '\0';
+    gz[td->nchr] = is_gz;
     td->nchr++;
   }
   closedir(d);
   // findPeaks visits chromosomes in chrcmp order. chrcmp is a total order
-  // on distinct names, so any sort gives the same result.
-  if (td->nchr > 1) qsort(td->chr, td->nchr, sizeof(char *), chrcmp_qsort);
+  // on distinct names, so any sort gives the same result. The compression
+  // flag travels with the name through an index sort.
+  int *idx = xmalloc(sizeof(int) * (td->nchr ? td->nchr : 1));
+  for (int i = 0; i < td->nchr; i++) idx[i] = i;
+  sort_names = td->chr;
+  if (td->nchr > 1) qsort(idx, td->nchr, sizeof(int), chrcmp_index);
+  char **chr = xmalloc(sizeof(char *) * (td->nchr ? td->nchr : 1));
+  td->path = xmalloc(sizeof(char *) * (td->nchr ? td->nchr : 1));
+  size_t dlen = strlen(dir);
+  for (int i = 0; i < td->nchr; i++) {
+    chr[i] = td->chr[idx[i]];
+    size_t plen = dlen + strlen(chr[i]) + 16;
+    td->path[i] = xmalloc(plen);
+    snprintf(td->path[i], plen, "%s/%s.tags.tsv%s", dir, chr[i],
+        gz[idx[i]] ? ".gz" : "");
+  }
+  free(td->chr);
+  td->chr = chr;
+  free(idx);
+  free(gz);
   return td;
 }
 
 void tagdir_free(tagdir_t *td) {
   if (td == NULL) return;
-  for (int i = 0; i < td->nchr; i++) free(td->chr[i]);
+  for (int i = 0; i < td->nchr; i++) {
+    free(td->chr[i]);
+    free(td->path[i]);
+  }
   free(td->chr);
+  free(td->path);
   free(td->genome);
   free(td->dir);
   free(td);
@@ -161,16 +212,13 @@ int homer_cmp_tags(const void *a, const void *b) {
 // and in that case ChrTags::loadTags sets optimizeOverride, so the tags are
 // always sorted and merged.
 void tagdir_load_chr(const tagdir_t *td, int i, chrtags_t *ct) {
-  size_t len = strlen(td->dir) + strlen(td->chr[i]) + 16;
-  char *path = xmalloc(len);
-  snprintf(path, len, "%s/%s.tags.tsv", td->dir, td->chr[i]);
+  const char *path = td->path[i];
   tagfile_t *tf = tagfile_open(path);
   ct->n = 0;
   ct->total_tags = 0.0;
   ct->apparent_size = 0;
   if (tf == NULL) {
     warn("Could not open %s", path);
-    free(path);
     return;
   }
   char *buf = xmalloc(HOMER_LINE_BUFFER);
@@ -206,7 +254,6 @@ void tagdir_load_chr(const tagdir_t *td, int i, chrtags_t *ct) {
   }
   free(buf);
   tagfile_close(tf);
-  free(path);
 
   if (ct->n == 0) return;
   double total = 0.0;
