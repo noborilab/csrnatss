@@ -8,6 +8,7 @@ faster in a fraction of the memory. By default it fixes a few HOMER bugs; with
 
 * Call TSSs from csRNA and input tag directories: [csrnatss call](#csrnatss-call)
 * Cluster tags into TSS regions: [csrnatss findpeaks](#csrnatss-findpeaks)
+* Measure TSS shape: [csrnatss shape](#csrnatss-shape)
 
 ## Installation
 
@@ -60,6 +61,21 @@ csrnatss findpeaks tagdir -size 100 -L 2 -ntagThreshold 3 > tsr.txt
 One of `-ntagThreshold` or `-tagThreshold` is required, since HOMER's FDR threshold is
 not implemented. Run `csrnatss findpeaks -h` for all options.
 
+## csrnatss shape
+
+TSS shape of given regions in one or more tag directories, as the tssUtils R package
+computes it from bigWigs (peak position, entropy, diversity, score percentiles), plus
+read features such as the initiator context and read-length mix, and optionally the
+thick BED files of the csRNA-seq pipeline's annotation:
+
+```sh
+csrnatss shape results/tagdir/lib1 results/tagdir/lib2 -regions results/tss.final.bed \
+    -normFactors results/norm_factors.txt -thick q1_q9,q2_q8,q5,max,median -o tss
+```
+
+`call` writes the same metrics for its own clusters to `<prefix>.shape.txt`. See
+[NOTES.md](NOTES.md#shape-metrics-and-read-features) for the definitions.
+
 ## Differences from HOMER
 
 By default csrnatss keeps HOMER's method but fixes some of its bugs and its
@@ -75,7 +91,11 @@ the command line, so repeated runs give identical files.
 
 csrnatss also reads gzipped tag files (`<chr>.tags.tsv.gz`), with the same results.
 
-With `-cpu <n>` (in both commands), csrnatss works on up to n chromosomes at a time
+With `-z` (or `-gzip`), every command gzips each file it writes (`out.tss.txt.gz` and
+so on, or the `findpeaks` output on stdout), with the same content and identical
+compressed bytes from run to run.
+
+With `-cpu <n>` (in every command), csrnatss works on up to n chromosomes at a time
 using threads. The output does not depend on n, and memory grows with the number of
 chromosomes held at once (see [NOTES.md](NOTES.md#threads)).
 

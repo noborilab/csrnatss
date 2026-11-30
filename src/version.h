@@ -1,7 +1,7 @@
 #ifndef CSRNATSS_VERSION_H
 #define CSRNATSS_VERSION_H
 
-#define CSRNATSS_VERSION  "0.6.0"
+#define CSRNATSS_VERSION  "0.7.0"
 #define CSRNATSS_YEAR     "2026"
 
 #endif

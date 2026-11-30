@@ -1,3 +1,23 @@
+CHANGES IN VERSION 0.7.0 (2026-11-30)
+-------------------------------------
+
+* New `shape` command: the TSS shape of given regions in one or more tag
+  directories as the tssUtils R package computes it from bigWigs (peak
+  position and score, Shannon entropy, Simpson diversity, score
+  percentiles), with -scale or -normFactors for the pipeline's normalized
+  bigWigs, and the per-library and cross-library thick BED files of the
+  pipeline's annotation (-thick). On the six TAIR12 shoot libraries all 22
+  thick BED files are identical to the pipeline's.
+
+* `call` writes <prefix>.shape.txt: the same metrics for each cluster from
+  its csRNA reads, plus report-only read features (initiator bases, YR
+  fractions, concentration, read lengths, duplication) and findPeaks'
+  dispersion and periodic ratios. Written by default (-noShape skips it),
+  and with -homerCompat only with -shape. About 5% more run time.
+
+* -z (or -gzip) on every command gzips each output file, with
+  deterministic bytes.
+
 CHANGES IN VERSION 0.6.0 (2026-11-30)
 -------------------------------------
 

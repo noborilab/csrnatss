@@ -260,6 +260,67 @@ and normalized to its own total:
   `-noFilterRNA` sets its flag to 0, so the code that would skip the RNA-seq
   filter never runs; `-minDistDiff` only changes a warning on stderr.
 
+### Shape metrics and read features
+
+`csrnatss shape` and `<prefix>.shape.txt` of `call` reproduce the TSS shape
+of the user's tssUtils R package (`tssShape()` with `calcPctiles()`,
+`shannonEntropy()` and `simpsonDiversity()`, and `aggregateTSSShape()`) from
+5' ends in a tag directory instead of a bigWig. A region's scores are the
+summed tag counts at each position on its strand (single precision, as HOMER
+stores them).
+
+- **maxPos and maxScore**: the highest score, the first one in ascending
+  coordinate on either strand (`which.max`).
+- **shannon and simpson**: over the scores of at least `minScore` (0.5),
+  `p = score / sum`, `-sum(p log p)` and `1 - sum(p^2)`, summed in ascending
+  order without fused multiply-adds as R does; NA if no score passes, and 0
+  (not -0) for a single position.
+- **pct<q>**: the first position, ascending on both strands, where the running
+  sum over every score (`minScore` does not apply) divided by the total reaches
+  q; with 1e-99 the first position with signal. NA without signal.
+- **-scale** gives the scores the pipeline's bigWigs hold: the 5' end sums as
+  `tags_to_bedgraph.sh` prints them (two decimals, only above 0.05), times the
+  library's `mult.per.million`, rounded to single precision by `export.bw`.
+  The pipeline's small-RNA masking only removes signal outside same-strand
+  TSS regions, so it cannot change the metrics of those regions.
+- **Thick BEDs** follow `run_annotation.R`: per library `qA_qB` spans the 1e-99
+  to the 1 percentile with thick from the A/10 to the B/10 percentile, `qA`
+  is one base, both only where the library has signal (and with `-cpm` a value
+  of at least `-minCPM`); `max` takes maxPos from the library with the highest
+  maxScore (the first such), `median` the median maxPos rounded half to even;
+  BED8 with both starts 0-based, as rtracklayer's `export.bed` writes them.
+
+On the six TAIR12 shoot libraries with the project's `tss.final.bed` and
+`norm_factors.txt`, all 22 thick BED files (18 per library and the four
+cross-library ones) are byte-identical to the project's, and every maxPos,
+maxScore, entropy, diversity and percentile of hen2 shoot 1 equals tssUtils'
+own result on the project's bigWigs to 17 significant digits (57,214 regions).
+
+The read features in `shape.txt` use the raw counts of the same reads and are
+report-only (no cluster is filtered on them yet). NA where undefined: without
+reads, without a genome (`-genome`) for the initiator columns, or without read
+lengths for the length columns.
+
+- **reads, positions**: summed counts, and the number of distinct 5' ends.
+- **topPositionFrac**: the share of the reads at the position with the most.
+- **initiatorM1, initiatorP1**: bases at -1 and +1 of maxPos in the region's
+  direction (+1 is maxPos itself; complemented on the - strand).
+- **YRFrac, purineP1Frac**: the share of the reads whose 5' end has C/T at -1
+  and A/G at +1, and the share with A/G at +1.
+- **medianLength**: median read length of the reads (the mean of the two
+  middle lengths when the cumulative count reaches exactly half).
+- **topLengthFrac, top2LengthFrac, sRNAFrac**: the share of the reads in the
+  commonest length, the two commonest, and the small-RNA set (`-srnaSizes`,
+  21-24).
+- **fragmentsPerRead, singletonFragmentFrac**: distinct (position, strand,
+  length) fragments per read, and the share of fragments with a count of
+  exactly 1.
+- **dispersionRatio, periodicRatio** (`call` only): findPeaks' columns.
+
+`call` computes them in its csRNA counting pass, before validity is decided,
+so that they can later serve as filters. It writes `shape.txt` by default and
+with `-homerCompat` only when `-shape` is given; `-noShape` skips it.
+
 ### Threads
 
 With `-cpu <n>`, both commands work on up to n chromosomes at a time with POSIX
@@ -280,6 +341,16 @@ the `mergePeaks` overlaps, the threshold choice and the splice donor extraction
 reproduces the line-by-line reader of `homerTools extract` with its quirks
 rather than reading whole chromosomes. Each thread holds one chromosome's tags
 or sequence at a time, so memory grows with n but not with the genome size.
+
+### Compressed output
+
+With `-z` or `-gzip`, `call`, `findpeaks` and `shape` gzip every file they
+write, appending `.gz` to its name (`findpeaks` compresses stdout, or writes
+the `-o` file as named; `-o auto` gives `tsr.txt.gz`). The content is that of
+the uncompressed file in either mode; only the `cmd =` lines record the
+option, which the "Random number used" ignores, like `-cpu`. Each file is
+compressed with zlib behind a fixed gzip header (no name, time 0, Unix as the
+system), so repeated runs give identical bytes.
 
 ### Compressed tag directories
 
