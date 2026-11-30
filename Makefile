@@ -22,7 +22,7 @@
 # output to the last digit relies on the compiler's default floating point
 # behaviour, which is what HOMER itself is built with.
 
-.PHONY: release debug test clean install uninstall
+.PHONY: release debug test test-default clean install uninstall
 
 CC      ?=cc
 CFLAGS  +=-std=gnu99 -Isrc
@@ -48,11 +48,16 @@ src/%.o: src/%.c $(headers)
 csrnatss: $(objects)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(objects) -o $@ $(LDLIBS)
 
-# run.sh compares `findpeaks` with HOMER's findPeaks, run_call.sh compares
-# `call` with findcsRNATSS.pl. Both need HOMER on the PATH.
+# run_default.sh tests default mode and needs no HOMER. run.sh compares
+# `findpeaks -homerCompat` with HOMER's findPeaks and run_call.sh
+# `call -homerCompat` with findcsRNATSS.pl; both need HOMER on the PATH.
 test: csrnatss
+	bash $(TESTDIR)/run_default.sh
 	bash $(TESTDIR)/run.sh
 	bash $(TESTDIR)/run_call.sh
+
+test-default: csrnatss
+	bash $(TESTDIR)/run_default.sh
 
 clean:
 	-rm -f ./src/*.o ./csrnatss
