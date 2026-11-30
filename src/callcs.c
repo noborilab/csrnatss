@@ -343,7 +343,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
       wanti[i].start = (int)s;
       wanti[i].end = (int)e;
       wanti[i].strand = minus ? 0 : 1;
-      wanti[i].keep = s >= 0;
+      wanti[i].keep = s >= 0 || fixed(FIX_NEGSTART);
     }
   }
 

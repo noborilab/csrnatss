@@ -37,6 +37,8 @@ enum {
   FIX_COBOUND = 1u << 1,
   // Ratios from unrounded normalized counts, not from their printed form.
   FIX_ROUNDING = 1u << 2,
+  // Keep regions that start before the chromosome, which bed2pos.pl drops.
+  FIX_NEGSTART = 1u << 3,
   FIX_ALL = ~0u
 };
 

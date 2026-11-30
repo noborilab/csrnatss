@@ -632,7 +632,7 @@ static void adjust(const regv_t *in, regv_t *out, const adjopts_t *o) {
   memset(out, 0, sizeof(*out));
   for (int i = 0; i < in->n; i++) {
     const reg_t *r = &in->r[i];
-    if (r->s < 0 || r->e < 0) continue;
+    if (!fixed(FIX_NEGSTART) && (r->s < 0 || r->e < 0)) continue;
     long s = r->s, e = r->e;
     int minus = r->strand == 1;
     if (o->p5) {
@@ -689,7 +689,7 @@ static void bed2pos_unique(const regv_t *in, regv_t *out) {
   strmap_init(&dup, 64);
   for (int i = 0; i < in->n; i++) {
     const reg_t *r = &in->r[i];
-    if (r->s < 0 || r->e < 0) continue;
+    if (!fixed(FIX_NEGSTART) && (r->s < 0 || r->e < 0)) continue;
     if (strmap_get(&names, r->name) >= 0) {
       int c = strmap_get(&dup, r->name);
       c = c < 0 ? 2 : c + 1;
