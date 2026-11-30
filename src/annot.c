@@ -32,9 +32,8 @@
 #include "util.h"
 #include <sys/resource.h>
 
-// Debugging aid: with CSRNATSS_DEBUG_MEM set, the peak resident size is
-// printed at a few milestones (ru_maxrss is in bytes on macOS, which this
-// assumes; Linux reports kilobytes).
+// Set CSRNATSS_DEBUG_MEM to print the peak RSS (assumes macOS bytes; Linux
+// reports kilobytes).
 static void mem_mark(const char *what) {
   if (getenv("CSRNATSS_DEBUG_MEM") == NULL) return;
   struct rusage ru;
@@ -42,15 +41,15 @@ static void mem_mark(const char *what) {
   fprintf(stderr, "[mem] %-24s %.1f MB\n", what, ru.ru_maxrss / 1048576.0);
 }
 
-// Fixed values in findcsRNATSS.pl.
+// Fixed values in findcsRNATSS.pl
 #define GTF_TSS_SIZE       "400"   // $gtfTssSize
 #define MIN_CSRNA_RATIO    7       // $mincsRNAforRatioCal
 #define EPS                1e-7    // $eps
 #define PARSEGTF_BUFFER    2000    // parseGTF.pl $bufferSize
 
-// Small utilities ---------------------------------------------------------------
+// Utilities -------------------------------------------------------------------
 
-// String map with insertion-ordered values (open addressing).
+// String -> int map with open addressing
 typedef struct {
   char **keys;
   int *vals;
@@ -119,7 +118,7 @@ static void strmap_put(strmap_t *m, const char *k, int v) {
   *strmap_slot(m, k, 1) = v;
 }
 
-// Chromosome names, interned so that regions carry an integer.
+// Interned chromosome names
 static strmap_t chrmap;
 static char **chrnames;
 static int nchrnames, capchrnames;
@@ -136,8 +135,7 @@ static int chr_id(const char *name) {
   return nchrnames++;
 }
 
-// Names live in an arena shared by every copy of a region set, so copying
-// a set does not copy its names.
+// Region names, shared by every copy of a region set
 typedef struct arena_chunk_s {
   struct arena_chunk_s *next;
   size_t used, size;
@@ -170,7 +168,7 @@ static void arena_free(void) {
   }
 }
 
-// Regions, i.e. the lines of a HOMER peak/position file.
+// A line of a HOMER peak file
 typedef struct {
   const char *name;   // arena string
   int chr;
@@ -213,7 +211,7 @@ static void regv_append(regv_t *dst, const regv_t *src) {
   }
 }
 
-// parseGTF.pl ----------------------------------------------------------------------
+// parseGTF.pl -----------------------------------------------------------------
 
 typedef struct {
   const char *g, *t;
@@ -282,12 +280,11 @@ typedef struct {
   regv_t tss;     // parseGTF.pl <gtf> tss
   regv_t exons;   // parseGTF.pl <gtf> exons
   char *cls;      // per exon: egrep class of its printed line (s, f, o)
-  // parseGTF.pl anntable records, in order of first appearance.
+  // parseGTF.pl anntable records in order of first appearance
   strmap_t annmap;
   struct annrec_s *ann;
   int nann;
-  // annotatePeaks.pl's %acc2gene (accession without .N -> gene ID) and
-  // %gene (name and type per key).
+  // annotatePeaks.pl's %acc2gene and %gene
   strmap_t acc;   // -> index into gene_ids
   strmap_t genemap;
   char **gene_ids, **gene_names, **gene_types;
@@ -315,7 +312,6 @@ static int ann_record(gtfdata_t *g, const char *id) {
   return k;
 }
 
-// A %gene entry, created with the given name and type.
 static int gene_new(gtfdata_t *g, const char *key, const char *name,
     const char *type) {
   int k = strmap_get(&g->genemap, key);
@@ -341,11 +337,9 @@ static void set_str(char **dst, const char *v) {
   *dst = strdup(v);
 }
 
-// annotatePeaks.pl's loop over the anntable (lines 3799-3838), in the
-// order the records first appear in the GTF; HOMER walks them in Perl hash
-// order. It keeps one of its bugs: when the accession is not yet a %gene key
-// it replaces the gene's entry with a fresh one, so the gene's name and type
-// depend on which records come last.
+// annotatePeaks.pl lines 3799-3838, in GTF order rather than Perl hash
+// order. Keeps HOMER's bug of replacing the gene's %gene entry when the
+// accession is not yet a key (see NOTES.md).
 static void build_gene_table(gtfdata_t *g) {
   for (int r = 0; r < g->nann; r++) {
     struct annrec_s *a = &g->ann[r];
@@ -377,8 +371,7 @@ static void build_gene_table(gtfdata_t *g) {
   }
 }
 
-// parseGTF.pl with its defaults as findcsRNATSS.pl and annotatePeaks.pl
-// call it: only "exon" features, transcripts keyed by transcript_id.
+// parseGTF.pl with the defaults findcsRNATSS.pl and annotatePeaks.pl use
 static void parse_gtf(const char *path, gtfdata_t *out) {
   memset(out, 0, sizeof(*out));
   strmap_init(&out->acc, 1024);
@@ -413,7 +406,7 @@ static void parse_gtf(const char *path, gtfdata_t *out) {
     if (nf < 9) continue;
     int is_exon = strcmp(f[2], "exon") == 0;
     {
-      // parseGTF.pl anntable: one record per transcript_id (all features),
+      // The anntable has one record per transcript_id over all features,
       // each attribute keeping its last value.
       size_t alen = strlen(f[8]) + 1;
       if (alen > attcap) {
@@ -503,9 +496,8 @@ static void parse_gtf(const char *path, gtfdata_t *out) {
   mem_mark("gene table");
   if (ngl > 1) qsort(gl, ngl, sizeof(gtfline_t), cmp_gtfline);
 
-  // Transcripts, as in parseGTF.pl's main loop: a transcript ID that turns
-  // up again in a new block keeps the new block under its own name and the
-  // earlier one is renamed <id>-HOMER<n>; lines on the transcript's own
+  // parseGTF.pl's main loop: a transcript ID reappearing in a new block
+  // renames the earlier one to <id>-HOMER<n>, and lines on the same
   // chromosome but the other strand are skipped.
   strmap_t genes, gnames;
   strmap_init(&genes, 1024);
@@ -560,7 +552,7 @@ static void parse_gtf(const char *path, gtfdata_t *out) {
   free(curr);
 
   mem_mark("transcripts");
-  // Keys in string order (@geneKeys).
+  // @geneKeys
   genekey_t *keys = xmalloc(sizeof(genekey_t) * (genes.n ? genes.n : 1));
   int nk = 0;
   for (size_t i = 0; i < genes.cap; i++) {
@@ -571,16 +563,14 @@ static void parse_gtf(const char *path, gtfdata_t *out) {
   }
   qsort(keys, nk, sizeof(genekey_t), cmp_genekey);
 
-  // tss mode: the 5' end of the exon span, +/- 2000 bp.
+  // parseGTF.pl tss mode
   for (int k = 0; k < nk; k++) {
     gene_t *g = &gv[keys[k].gene];
     long tss = g->d == '-' ? g->e : g->s;
     regv_add(&out->tss, arena_strdup(keys[k].id), g->chr, tss - PARSEGTF_BUFFER,
         tss + PARSEGTF_BUFFER, g->d == '-' ? 1 : 0);
   }
-  // exons mode: without CDS features every exon is reported as
-  // "exon (<id>, exon <N> of <n>)" (numbered 5' to 3'), names made unique
-  // by checkName.
+  // parseGTF.pl exons mode, with names made unique by checkName
   strmap_t names;
   strmap_init(&names, 4096);
   int capl = 0;
@@ -607,8 +597,7 @@ static void parse_gtf(const char *path, gtfdata_t *out) {
         capl = out->exons.cap;
         out->cls = xrealloc(out->cls, capl);
       }
-      // findcsRNATSS.pl splits the exons with egrep on the whole printed
-      // line: "exon 1 of 1)" single exons, then "exon 1 of " first exons.
+      // findcsRNATSS.pl's egrep runs on the whole printed line.
       size_t ll = strlen(name) + strlen(chrnames[g->chr]) + 64;
       char *full = xmalloc(ll);
       snprintf(full, ll, "%s\t%s\t%ld\t%ld\t%c\tE", name, chrnames[g->chr], s, e, g->d);
@@ -627,18 +616,17 @@ static void parse_gtf(const char *path, gtfdata_t *out) {
   free(gl);
 }
 
-// adjustPeakFile.pl ------------------------------------------------------------------
+// adjustPeakFile.pl -----------------------------------------------------------
 
 typedef struct {
-  adjust_t size;  // .ok == 0 with given == 1 means "-size given"
-  int given;
+  adjust_t size;
+  int given;      // adjustPeakFile.pl -size given
   long move;
   int p5, p3, flip;
 } adjopts_t;
 
-// One adjustPeakFile.pl call. Its input first goes through bed2pos.pl
-// -check, which drops a line whose start (or end) is not an unsigned integer,
-// that is, a region starting before position 0.
+// One adjustPeakFile.pl call, after bed2pos.pl -check has dropped regions
+// starting before 0.
 static void adjust(const regv_t *in, regv_t *out, const adjopts_t *o) {
   memset(out, 0, sizeof(*out));
   for (int i = 0; i < in->n; i++) {
@@ -692,9 +680,7 @@ static adjopts_t adj_given(void) {
   return o;
 }
 
-// bed2pos.pl -check -unique as annotatePeaks.pl runs it on its input: drops
-// regions starting before position 0 and renames repeated names to
-// <name>-2, <name>-3, ...
+// bed2pos.pl -check -unique, as annotatePeaks.pl runs it on its input
 static void bed2pos_unique(const regv_t *in, regv_t *out) {
   memset(out, 0, sizeof(*out));
   strmap_t names, dup;
@@ -722,18 +708,16 @@ static void bed2pos_unique(const regv_t *in, regv_t *out) {
   strmap_free(&dup);
 }
 
-// PeakLibrary as read from a file (readPeakFile) ------------------------------------
+// PeakLibrary::readPeakFile ---------------------------------------------------
 
 typedef struct {
   tss_peak_t *pk;     // pid = index into the region vector
   tss_peak_t **arr;   // grouped by chromosome, each group in ChrPeaks order
   int n;
-  int *first;         // group boundaries per chromosome id (nchrnames + 1)
+  int *first;         // group boundaries, nchrnames + 1 of them
   int nchr;
 } plib_t;
 
-// PeakLibrary::readPeakFile: peaks inserted in file order, refPos at the
-// midpoint, then ChrPeaks::sort on the file coordinates.
 static void plib_build(plib_t *L, const regv_t *v) {
   L->n = v->n;
   L->nchr = nchrnames;
@@ -776,17 +760,11 @@ static int tagdir_find(const tagdir_t *td, const char *chr) {
   return -1;
 }
 
-// mergePeaks -strand -cobound 1 (PeakLibrary::getCoBoundPeaks). For each
-// set and each reference peak, `hit` receives the index (in the set's region
-// vector) of the first overlapping set peak, or -1. With "-d <maxdist>"
-// every peak is first resized to maxdist around its midpoint
-// (Peak::setPeakSize, without re-sorting); getCoBoundPeaks then always calls
-// getOverlappingPeaks with a maximum distance of -1, so in both modes two
-// same-strand regions match when they overlap. The scan is
-// ChrPeaks::getOverlappingPeaks, which assumes both arrays are ordered by
-// start and skips set peaks ending before the current peak (with a 1 bp
-// margin) for good. After resizing, the arrays are ordered by the original
-// starts, so the scan can miss overlaps; that is reproduced as it is.
+// mergePeaks -strand -cobound 1 (PeakLibrary::getCoBoundPeaks). hit[k][i]
+// is the first region of set k overlapping reference peak i, or -1. With
+// maxdist the peaks are resized without re-sorting, so the scan in
+// ChrPeaks::getOverlappingPeaks can miss overlaps, as HOMER's does (see
+// NOTES.md).
 static void cobound(plib_t *ref, plib_t **sets, int nsets, int maxdist,
     int **hit) {
   if (maxdist > 0) {
@@ -839,9 +817,8 @@ static void cobound(plib_t *ref, plib_t **sets, int nsets, int maxdist,
             list[nlist++] = Q[j];
           }
         }
-        // PeakMapping::calculateCoverage sorts the overlap list with
-        // cmpPeaks before mergePeaks prints it, so among identical regions
-        // the first name reported is the first after that qsort.
+        // PeakMapping::calculateCoverage, whose qsort decides which of
+        // several identical regions is named first
         if (nlist > 0) {
           tss_sort_chr(list, nlist);
           hit[k][P[i]->pid] = list[0]->pid;
@@ -859,7 +836,7 @@ static int cmp_key_idx(const void *a, const void *b) {
   return x < y ? -1 : x > y;
 }
 
-// sortPeakNames with all values tied: chromosome (chrcmp), then start.
+// sortPeakNames with all values tied
 static int cmp_print(const void *a, const void *b) {
   const tss_peak_t *p1 = *(tss_peak_t *const *)a, *p2 = *(tss_peak_t *const *)b;
   int c = homer_chrcmp(chrnames[p1->chr], chrnames[p2->chr]);
@@ -869,11 +846,9 @@ static int cmp_print(const void *a, const void *b) {
   return 0;
 }
 
-// getPeakTags <regions> <csRNA dir> -center -fragLength 1 -start -200
-// -end 200 -strand + -tagAdjust 0: PeakLibrary::centerPeaks with a 400 bp
-// peak size, then checkForOutOfBoundsCoordinates and PeakLibrary::print,
-// whose order (sortPeakNames on Hashtable key order) is reproduced because
-// the next steps read the file in that order. Returns the printed regions.
+// getPeakTags -center -fragLength 1 -start -200 -end 200 -strand +
+// -tagAdjust 0, returning the regions in PeakLibrary::print order, which
+// later steps depend on.
 static void center_regions(const regv_t *in, const tagdir_t *td, regv_t *out) {
   plib_t L;
   plib_build(&L, in);
@@ -906,9 +881,8 @@ static void center_regions(const regv_t *in, const tagdir_t *td, regv_t *out) {
   }
   chrtags_free(&ct);
 
-  // Print order: Hashtable keys (bucket = hash % (lines + 1000), then
-  // insertion order), sorted by sortPeakNames. The tag count column of
-  // these files is "E", read as 0, so all values tie.
+  // Hashtable keys (hash % (lines + 1000), then insertion order) sorted by
+  // sortPeakNames; the value column is "E", so all values tie.
   int n = L.n;
   unsigned int size = (unsigned int)n + 1000;
   long *key = xmalloc(sizeof(long) * (n ? n : 1));
@@ -936,8 +910,7 @@ static void center_regions(const regv_t *in, const tagdir_t *td, regv_t *out) {
   plib_free(&L);
 }
 
-// getPeakTags count mode on resized regions (see quantify() in callcs.c):
-// window refPos-75..refPos+75, regions in file order, three ChrPeaks sorts.
+// getPeakTags counts, as in quantify() in callcs.c
 static void count_regions(const regv_t *v, const tagdir_t *td, double *out) {
   plib_t L;
   plib_build(&L, v);
@@ -953,8 +926,7 @@ static void count_regions(const regv_t *v, const tagdir_t *td, double *out) {
     tss_peak_t **arr = L.arr + L.first[c];
     int m = L.first[c + 1] - L.first[c];
     if (m == 0) continue;
-    // readPeakFile sorted on the file coordinates; the two setPeakTagSize
-    // calls sort again on windows that compare the same way.
+    // The two setPeakTagSize sorts after the one in plib_build()
     tss_sort_chr(arr, m);
     tss_sort_chr(arr, m);
     int k = tagdir_find(td, chrnames[c]);
@@ -967,7 +939,7 @@ static void count_regions(const regv_t *v, const tagdir_t *td, double *out) {
   plib_free(&L);
 }
 
-// Statistics.pm ------------------------------------------------------------------------
+// Statistics.pm ---------------------------------------------------------------
 
 // Perl evaluates every operation separately, so no contraction here.
 #pragma clang fp contract(off)
@@ -1026,7 +998,7 @@ static int cmp_desc(const void *a, const void *b) {
   return x < y ? 1 : x > y ? -1 : 0;
 }
 
-// Closest annotated TSS (annotateRelativePosition.pl) ------------------------------
+// annotateRelativePosition.pl -------------------------------------------------
 
 typedef struct {
   long p;
@@ -1040,11 +1012,10 @@ static int cmp_target(const void *a, const void *b) {
   return strcmp(x->id, y->id);
 }
 
-// Main ------------------------------------------------------------------------------------
+// Main ------------------------------------------------------------------------
 
 static const char *first_overlap(const regv_t *v, int idx, char *buf, size_t n) {
-  // findcsRNATSS.pl: split /,/ on the list, then s/^.*?\(// and s/\)$//
-  // on its first element.
+  // split /,/, then s/^.*?\(// and s/\)$// on the first element
   if (idx < 0) {
     buf[0] = '\0';
     return buf;
@@ -1061,7 +1032,6 @@ static const char *first_overlap(const regv_t *v, int idx, char *buf, size_t n) 
   return buf;
 }
 
-// The transcript ID between "exon (" and ", exon 1 of" (non-greedy).
 static char *junc_id(const char *name) {
   if (strncmp(name, "exon (", 6) != 0 && strncmp(name, "non-coding (", 12) != 0) {
     return NULL;
@@ -1079,8 +1049,7 @@ typedef struct {
   int n;
 } junc_t;
 
-// homerTools extract output is read line by line; a later line for the same
-// transcript replaces an earlier one.
+// A later sequence for the same transcript replaces an earlier one.
 static void junc_add(void *data, const seq_region_t *r, const char *seq) {
   junc_t *j = data;
   char *id = junc_id(j->regs->r[r->id].name);
@@ -1097,8 +1066,7 @@ static void junc_add(void *data, const seq_region_t *r, const char *seq) {
   free(id);
 }
 
-// Debugging aid: with CSRNATSS_DEBUG_DIR set, intermediate region sets are
-// written there in HOMER's peak file layout.
+// Set CSRNATSS_DEBUG_DIR to dump intermediate region sets as peak files.
 static void debug_dump(const char *tag, const regv_t *v) {
   const char *dir = getenv("CSRNATSS_DEBUG_DIR");
   if (dir == NULL) return;
@@ -1120,11 +1088,9 @@ void annot_run(const annot_opts_t *o, const tss_result_t *res,
   memset(out, 0, sizeof(*out));
   out->rows = xcalloc(n ? n : 1, sizeof(annot_row_t));
   strmap_init(&chrmap, 256);
-  // annotatePeaks.pl reports the GTF on each call; the pipeline's log check
-  // looks for this line.
+  // As annotatePeaks.pl prints it; log checks downstream look for this line.
   fprintf(stderr, "\tCustom annotation GTF file: %s (using transcript_id)\n", o->gtf);
 
-  // The clusters as findPeaks printed them.
   regv_t clusters;
   memset(&clusters, 0, sizeof(clusters));
   char name[256];
@@ -1140,7 +1106,7 @@ void annot_run(const annot_opts_t *o, const tss_result_t *res,
   parse_gtf(o->gtf, &g);
   mem_mark("parsed gtf");
 
-  // Region files of the annotation block (findcsRNATSS.pl lines 378-454).
+  // findcsRNATSS.pl lines 378-454
   regv_t gtftss, tmp, anti, single, firstex, other, tp, fp, diverg;
   adjopts_t a400 = adj_size(GTF_TSS_SIZE);
   adjust(&g.tss, &gtftss, &a400);
@@ -1178,8 +1144,7 @@ void annot_run(const annot_opts_t *o, const tss_result_t *res,
   adjust(&tmp, &diverg, &adiv);
   regv_free(&tmp);
 
-  // Splice donors: adjustPeakFile.pl <first exons> -3p -size -2,6, then
-  // homerTools extract (nothing without a FASTA genome).
+  // Splice donors: adjustPeakFile.pl -3p -size -2,6 and homerTools extract
   junc_t junc;
   memset(&junc, 0, sizeof(junc));
   strmap_init(&junc.map, 1024);
@@ -1200,7 +1165,6 @@ void annot_run(const annot_opts_t *o, const tss_result_t *res,
     seqfreq_extract(o->fasta, sr, donors.n, junc_add, &junc);
     free(sr);
   }
-  // Donor position per transcript from the first exon file (its 3' end).
   int *jpos = xmalloc(sizeof(int) * (junc.n ? junc.n : 1));
   char *jdir = xcalloc(junc.n ? junc.n : 1, 1);
   int *jset = xcalloc(junc.n ? junc.n : 1, sizeof(int));
@@ -1215,9 +1179,7 @@ void annot_run(const annot_opts_t *o, const tss_result_t *res,
     jset[k] = 1;
   }
 
-  // Annotation of the clusters: mergePeaks -strand -cobound 1 against the
-  // annotated TSS, single, first and other exons, divergent and antisense
-  // regions (findcsRNATSS.pl lines 478-542).
+  // findcsRNATSS.pl lines 478-542
   {
     regv_t *sv[6] = {&gtftss, &single, &firstex, &other, &diverg, &anti};
     plib_t ref, sets[6];
@@ -1288,8 +1250,7 @@ void annot_run(const annot_opts_t *o, const tss_result_t *res,
   }
 
   mem_mark("annotation cobound");
-  // Closest annotated TSS (annotatePeaks.pl -gtf, via
-  // annotateRelativePosition.pl with the parseGTF.pl tss file).
+  // Closest TSS, from annotatePeaks.pl -gtf via annotateRelativePosition.pl
   {
     int nt = g.tss.n;
     target_t *t = xmalloc(sizeof(target_t) * (nt ? nt : 1));
@@ -1335,8 +1296,7 @@ void annot_run(const annot_opts_t *o, const tss_result_t *res,
       char *hp = strstr(tr, "-HOMER");
       if (hp) *hp = '\0';
       row->trans = tr;
-      // annotatePeaks.pl looks the accession up as is, then without its
-      // last .N; the gene columns stay empty when neither is known.
+      // annotatePeaks.pl tries the accession as is, then without its .N.
       int k = strmap_get(&g.acc, tr);
       if (k < 0) {
         size_t l = strlen(tr), i2 = l;
@@ -1348,8 +1308,7 @@ void annot_run(const annot_opts_t *o, const tss_result_t *res,
         }
       }
       if (k >= 0) {
-        // Columns 11, 15 and 18: the gene ID from %acc2gene, then the name
-        // and type of that gene's %gene entry as it ended up.
+        // Columns 11, 15 and 18 of annotatePeaks.pl
         row->gene = strdup(g.gene_ids[k]);
         int gk = strmap_get(&g.genemap, g.gene_ids[k]);
         row->symbol = strdup(g.gene_names[gk] ? g.gene_names[gk] : "");
@@ -1360,7 +1319,6 @@ void annot_run(const annot_opts_t *o, const tss_result_t *res,
     free(first);
   }
 
-  // Sets no longer needed.
   regv_free(&gtftss);
   regv_free(&anti);
   regv_free(&diverg);
@@ -1370,7 +1328,7 @@ void annot_run(const annot_opts_t *o, const tss_result_t *res,
   free(g.cls);
   g.cls = NULL;
 
-  // True and false positives (findcsRNATSS.pl lines 566-725).
+  // True and false positives, findcsRNATSS.pl lines 566-725
   if (o->in != NULL) {
     regv_t tpc, fpc, fm;
     center_regions(&tp, o->cs, &tpc);
@@ -1395,7 +1353,7 @@ void annot_run(const annot_opts_t *o, const tss_result_t *res,
     hit[0] = xmalloc(sizeof(int) * (fpc.n ? fpc.n : 1));
     hit[1] = xmalloc(sizeof(int) * (fpc.n ? fpc.n : 1));
     cobound(&ref, sp, 2, 400, hit);
-    // %tpfpdata: unmatched false positives, then every true positive.
+    // %tpfpdata
     strmap_t cls;
     strmap_init(&cls, tpc.n + fpc.n + 16);
     regv_t co0;
@@ -1438,8 +1396,7 @@ void annot_run(const annot_opts_t *o, const tss_result_t *res,
     double *ex = xmalloc(sizeof(double) * (sized.n ? sized.n : 1));
     int nx = 0, ny = 0;
     char bcs[64], bin[64];
-    // Every entry in %tpfpdata that annotatePeaks.pl reported. The fold is
-    // computed (and can die) before the read threshold is checked.
+    // The fold can die before the read threshold is checked.
     for (int i = 0; i < sized.n; i++) {
       int c = strmap_get(&cls, sized.r[i].name);
       if (c < 0) continue;

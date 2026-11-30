@@ -29,7 +29,7 @@
 #include "tsspeaks.h"
 #include "util.h"
 
-// Constants from SeqTag.h.
+// SeqTag.h
 #define DEFAULT_GSIZE               2000000000LL
 #define DEFAULT_NORM_TOTAL          1e7
 #define FINDPEAKS_MINDIST_DEFAULT   2.0
@@ -37,8 +37,7 @@
 #define PEAKRATIO_TOLERANCE_BP      5
 #define STRAND_POSITIVE             0
 
-// -style tss sets the fragment length to 1 (findPeaks.cpp), which is what
-// centerPeaks and analyzeTSSpattern use.
+// findPeaks.cpp sets the fragment length to 1 for -style tss
 #define TSS_FRAGMENT_LENGTH 1
 
 void tss_params_default(tss_params_t *p) {
@@ -54,10 +53,9 @@ void tss_params_default(tss_params_t *p) {
   p->have_thresh = 0;
 }
 
-// Option values are parsed with sscanf like findPeaks.cpp main() does, so a
-// malformed number behaves the same way there and here (for most options the
-// previous value is kept, for -L, -LP, -localSize and -minDist the fallback
-// HOMER initializes its temporary with is used).
+// Parsed with sscanf() as in findPeaks.cpp main(), so a malformed number
+// keeps the previous value, or for -L, -LP, -localSize and -minDist the odd
+// fallback HOMER initializes its temporary with.
 int tss_params_set(tss_params_t *p, const char *opt, const char *val) {
   if (strcmp(opt, "-size") == 0) {
     (void)sscanf(val, "%d", &p->peak_size);
@@ -104,10 +102,9 @@ int tss_params_set(tss_params_t *p, const char *opt, const char *val) {
   return 1;
 }
 
-// Comparators ------------------------------------------------------------------
+// Comparators -----------------------------------------------------------------
 
-// cmpPeaks (SeqTag.cpp), used by ChrPeaks::sort. All peaks of one ChrPeaks
-// share a chromosome, so the chrcmp step is always 0 here.
+// cmpPeaks (SeqTag.cpp), used by ChrPeaks::sort
 static int cmp_peaks(const void *a, const void *b) {
   const tss_peak_t *pa = *(tss_peak_t *const *)a;
   const tss_peak_t *pb = *(tss_peak_t *const *)b;
@@ -122,9 +119,8 @@ static int cmp_peaks(const void *a, const void *b) {
   return 0;
 }
 
-// cmpPeaks as seen by PeakFinder::findPeaks's setDefaultPeakOrder(), which
-// runs right after setPeakTagSizeFixed(0,0); fix_start and fix_end hold the
-// tag window from that moment. Chromosome indices are in chrcmp order.
+// cmpPeaks as setDefaultPeakOrder() sees it, on the tag window saved after
+// setPeakTagSizeFixed(0,0)
 static int cmp_peaks_fixed(const void *a, const void *b) {
   const tss_peak_t *pa = *(tss_peak_t *const *)a;
   const tss_peak_t *pb = *(tss_peak_t *const *)b;
@@ -139,7 +135,7 @@ static int cmp_peaks_fixed(const void *a, const void *b) {
   return 0;
 }
 
-// sortPeakNames (SeqTag.cpp), used by PeakLibrary::print.
+// sortPeakNames (SeqTag.cpp), used by PeakLibrary::print
 static int cmp_peak_output(const void *a, const void *b) {
   const tss_peak_t *pa = *(tss_peak_t *const *)a;
   const tss_peak_t *pb = *(tss_peak_t *const *)b;
@@ -154,8 +150,6 @@ static int cmp_peak_output(const void *a, const void *b) {
   return 0;
 }
 
-// Hashtable::keys() order of a PeakLibrary. See the derivation in
-// order_by_keys() below.
 typedef struct {
   unsigned int k1, k2;
   int chr, pid;
@@ -171,19 +165,11 @@ static int cmp_key_order(const void *a, const void *b) {
   return 0;
 }
 
-// Hashtable::keys() walks the buckets in order and each bucket in insertion
-// order, so a library's key order is its insertion order stably sorted by
-// hash % table size. The libraries in findPeaks are filled from each other's
-// key order:
-//   putative peaks (10^7 buckets): inserted by chromosome (chrcmp) and pid,
-//     so keys come out by (hash % 10^7, chr, pid);
-//   filterPeaks result (10^6 buckets): inserted in that order, keys by
-//     (hash % 10^6, hash % 10^7, chr, pid);
-//   filterLocalPeaks result (10^6 buckets): inserted in that order, and
-//     sorting again by hash % 10^6 changes nothing.
-// With nlevels == 1 the order is that of the putative library, otherwise
-// that of either later library. The keys are unique, so the sort algorithm
-// does not matter.
+// Hashtable::keys() order of a PeakLibrary, i.e. insertion order stably
+// sorted by hash % table size. The putative library (10^7 buckets) is filled
+// by (chr, pid) and each later one (10^6) from the previous one's keys, so
+// nlevels == 1 gives (hash % 10^7, chr, pid) and 2 adds hash % 10^6 in
+// front. The keys are unique, so qsort() is safe.
 static void order_by_keys(tss_peak_t **arr, int n, int nlevels) {
   if (n < 2) return;
   key_order_t *k = xmalloc(sizeof(key_order_t) * n);
@@ -205,17 +191,16 @@ static void order_by_keys(tss_peak_t **arr, int n, int nlevels) {
   free(k);
 }
 
-// Library operations -----------------------------------------------------------
+// Library operations ----------------------------------------------------------
 
-// ChrPeaks::sort: qsort of the current array, skipped below two peaks.
+// ChrPeaks::sort, which skips arrays below two peaks
 void tss_sort_chr(tss_peak_t **arr, int n) {
   if (n < 2) return;
   qsort(arr, n, sizeof(tss_peak_t *), cmp_peaks);
 }
 
-// Copying a Peak into a new PeakLibrary (PeakLibrary::addPeak(Peak*)) goes
-// through the Peak constructor, which resets the tag window to start/end but
-// keeps refPos.
+// PeakLibrary::addPeak(Peak*) copies through the Peak constructor, which
+// resets the tag window but keeps refPos.
 static void copy_into_library(tss_peak_t **arr, int n) {
   for (int i = 0; i < n; i++) {
     arr[i]->tag_start = arr[i]->start;
@@ -223,8 +208,7 @@ static void copy_into_library(tss_peak_t **arr, int n) {
   }
 }
 
-// PeakLibrary::setPeakTagSizeRefPos(NULL_OFFSET, so, eo), including the
-// sortChr() at its end.
+// PeakLibrary::setPeakTagSizeRefPos(NULL_OFFSET, so, eo), with its sortChr()
 void tss_set_tag_size_ref_pos(tss_peak_t **arr, int n, int so, int eo) {
   for (int i = 0; i < n; i++) {
     tss_peak_t *p = arr[i];
@@ -240,7 +224,7 @@ void tss_set_tag_size_ref_pos(tss_peak_t **arr, int n, int so, int eo) {
   tss_sort_chr(arr, n);
 }
 
-// PeakLibrary::setPeakTagSizeFixed(0, 0), including its sortChr().
+// PeakLibrary::setPeakTagSizeFixed(0, 0), with its sortChr()
 static void set_tag_size_fixed(tss_peak_t **arr, int n) {
   for (int i = 0; i < n; i++) {
     tss_peak_t *p = arr[i];
@@ -251,8 +235,7 @@ static void set_tag_size_fixed(tss_peak_t **arr, int n) {
   tss_sort_chr(arr, n);
 }
 
-// Running maximum of tag_end, used by both tag walks below to know when a
-// peak can no longer receive tags.
+// Running maximum of tag_end.
 static int *finished_lengths(tss_peak_t **arr, int n) {
   int *f = xmalloc(sizeof(int) * n);
   for (int i = 0; i < n; i++) {
@@ -265,11 +248,9 @@ static int *finished_lengths(tss_peak_t **arr, int n) {
   return f;
 }
 
-// ChrPeaks::countPeakTagsLowMemory with direction STRAND_SEPARATE and
-// COUNT_MODE_TOTAL. The inner loop stops at the first peak whose window
-// starts at or after the tag, after counting it, so with two same-strand
-// peaks sharing a tagStart only the first in array order gets the tag. That
-// is why the array order has to match HOMER's exactly.
+// ChrPeaks::countPeakTagsLowMemory, STRAND_SEPARATE and COUNT_MODE_TOTAL.
+// When two same-strand peaks share a tagStart only the first in array order
+// gets the tag, which is why the array order must match HOMER's.
 void tss_count_tags(tss_peak_t **arr, int n, const chrtags_t *ct) {
   if (n == 0) return;
   int *fin = finished_lengths(arr, n);
@@ -298,8 +279,7 @@ void tss_count_tags(tss_peak_t **arr, int n, const chrtags_t *ct) {
   free(fin);
 }
 
-// Peak::addTag: positions relative to refPos, flipped for minus-strand
-// peaks together with the tag strand.
+// Peak::addTag
 static void peak_add_tag(tss_peak_t *pk, const homer_tag_t *t) {
   if (pk->nrtags == pk->rcap) {
     pk->rcap = pk->rcap ? pk->rcap * 2 : 16;
@@ -315,8 +295,7 @@ static void peak_add_tag(tss_peak_t *pk, const homer_tag_t *t) {
   pk->rtags[pk->nrtags++] = nt;
 }
 
-// PeakLibrary::addTagLibrary: ChrPeaks::addTagLibrary collects every tag in
-// each peak's window (both strands), then Peak::sortTags sorts each list.
+// PeakLibrary::addTagLibrary, then Peak::sortTags
 void tss_add_tag_library(tss_peak_t **arr, int n, const chrtags_t *ct) {
   if (n == 0) return;
   for (int i = 0; i < n; i++) arr[i]->nrtags = 0;
@@ -355,8 +334,7 @@ void tss_free_peak_tags(tss_peak_t **arr, int n) {
   }
 }
 
-// Peak::getCoverageTags with strandInfo STRAND_SEPARATE: a cumulative
-// coverage profile of same-strand tags, each extended by the fragment length.
+// Peak::getCoverageTags with STRAND_SEPARATE
 static homer_tag_t *coverage_tags(const tss_peak_t *pk, int frag, int *ncov) {
   int c = 0;
   homer_tag_t *cov = xmalloc(sizeof(homer_tag_t) * (pk->nrtags * 2 + 1));
@@ -465,8 +443,7 @@ void tss_center_peak(tss_peak_t *pk, int frag) {
   pk->focus_ratio = total > 0 ? good / total : 0.0;
 }
 
-// Peak::calculateTSSdispersion and Peak::calculateTSSperiodic with
-// strandInfo STRAND_SEPARATE.
+// Peak::calculateTSSdispersion and calculateTSSperiodic, STRAND_SEPARATE
 static void analyze_tss_pattern(tss_peak_t *pk) {
   const int r = DEFAULT_TSS_DISPERSION_SIZE;
   double total = 0, focus = 0;
@@ -490,12 +467,11 @@ static void analyze_tss_pattern(tss_peak_t *pk) {
   pk->periodic = total > 0.0 ? period / total : 0.0;
 }
 
-// Putative peaks -----------------------------------------------------------------
+// Putative peaks --------------------------------------------------------------
 
-// Same layout as HOMER's doubleIndex (SeqTag.h): sorting it with qsort() and
-// a comparator on v alone leaves tied heights in an order that depends on
-// the qsort implementation, and that order decides which of two equally
-// high candidates becomes a peak and masks the other.
+// Same layout as HOMER's doubleIndex (SeqTag.h). The comparator looks at v
+// alone, and the qsort() tie order decides which of two equally high
+// candidates becomes a peak (see NOTES.md).
 typedef struct {
   double v;
   double vp;
@@ -511,12 +487,7 @@ static int cmp_double_index(const void *a, const void *b) {
   return 0;
 }
 
-// ChrTags::findPutativePeaks with strand STRAND_SEPARATE and a positive
-// minDist. For every tag it sums the same-strand tags within peakSize
-// downstream and their position-weighted offset; tags are then taken in
-// decreasing order of that sum, each unmasked one becomes a peak centred on
-// the weighted mean position, and tags whose centres fall within minDist are
-// masked.
+// ChrTags::findPutativePeaks with STRAND_SEPARATE and a positive minDist
 static tss_peak_t *find_putative_peaks(const chrtags_t *ct, int chr,
     const char *chrname, int peak_size, int min_dist, double min_count,
     int *npeaks) {
@@ -661,14 +632,13 @@ static tss_peak_t *find_putative_peaks(const chrtags_t *ct, int chr,
   return peaks;
 }
 
-// Driver ---------------------------------------------------------------------------
+// Driver ----------------------------------------------------------------------
 
 void tss_cluster_init(tss_result_t *res, tss_params_t *par, const tagdir_t *td) {
   memset(res, 0, sizeof(tss_result_t));
   res->total_tags = td->total_tags;
 
-  // findPeaks.cpp main(): -ntagThreshold is scaled by totalTags/normTotal.
-  // tagThresh and minTagThresh are floats in PeakFinder.
+  // findPeaks.cpp main(); both thresholds are floats in PeakFinder
   float tag_thresh = (float)par->tag_thresh;
   float min_tag_thresh = tag_thresh;
   if (par->normalize_thresh) {
@@ -697,7 +667,7 @@ void tss_cluster_init(tss_result_t *res, tss_params_t *par, const tagdir_t *td) 
   res->min_dist = par->min_dist;
   res->tag_thresh = tag_thresh;
   res->min_count = min_tag_thresh;
-  // normalizePeakScore takes a float.
+  // normalizePeakScore takes a float
   res->norm_factor = (float)(par->norm_total / td->total_tags);
   fprintf(stderr, "\tFinding peaks of size %d, no closer than %d\n",
       par->peak_size, par->min_dist);
@@ -708,13 +678,12 @@ void tss_cluster_chr(tss_result_t *res, const tss_params_t *par,
   const char *chrname = td->chr[chr];
   res->tags_used += ct->total_tags;
 
-  // TagLibrary::findPutativePeaks passes minTagThresh on as a float.
+  // minTagThresh is passed on as a float
   int nput = 0;
   tss_peak_t *put = find_putative_peaks(ct, chr, chrname, par->peak_size,
       par->min_dist, (double)res->min_count, &nput);
 
-  // PeakFinder::filterPeaks in threshold mode. HOMER compares against
-  // threshold - 0.1 (written there as "threshold2Use-000000.1").
+  // PeakFinder::filterPeaks, whose "threshold2Use-000000.1" is really -0.1
   double threshold = res->tag_thresh;
   tss_peak_t **arr = xmalloc(sizeof(tss_peak_t *) * (nput ? nput : 1));
   int n = 0;
@@ -729,8 +698,7 @@ void tss_cluster_chr(tss_result_t *res, const tss_params_t *par,
   copy_into_library(arr, n);
   tss_sort_chr(arr, n);
 
-  // findPeaks: setPeakTagSizeRefPos(NULL_OFFSET, -half, half) with
-  // half = (peakSize+1)/2.
+  // findPeaks rounds this half size up
   int half1 = (par->peak_size + 1) / 2;
   tss_set_tag_size_ref_pos(arr, n, -1 * half1, half1);
 
@@ -753,7 +721,7 @@ void tss_cluster_chr(tss_result_t *res, const tss_params_t *par,
     int ngood = 0;
     for (int i = 0; i < n; i++) {
       tss_peak_t *p = arr[i];
-      // local_fold temporarily holds the peak count from the first pass.
+      // local_fold holds the first pass's peak count for now
       double ptv = p->local_fold;
       double ltv = p->cnt;
       res->num_local_checked++;
@@ -788,7 +756,7 @@ void tss_cluster_chr(tss_result_t *res, const tss_params_t *par,
     tss_sort_chr(arr, n);
   }
 
-  // Final counts (end of PeakFinder::findPeaks).
+  // End of PeakFinder::findPeaks
   set_tag_size_fixed(arr, n);
   for (int i = 0; i < n; i++) {
     arr[i]->fix_start = arr[i]->tag_start;
@@ -839,24 +807,22 @@ void tss_cluster_chr(tss_result_t *res, const tss_params_t *par,
 void tss_cluster_finish(tss_result_t *res, const tss_params_t *par,
     const tagdir_t *td) {
   (void)td;
-  // PeakFinder::approxFdrTable recomputes tbp from the tags used for
-  // clustering, without halving it for separate strands, while the expected
-  // tags per peak uses half the peak size. Both are floats.
+  // PeakFinder::approxFdrTable does not halve tbp for separate strands, but
+  // the expected tags per peak uses half the peak size. Both are floats.
   res->tbp = res->tags_used / ((double)res->gsize);
   res->tpp = res->tbp * ((double)par->peak_size / 2.0);
 
   int n = res->npeaks;
   tss_peak_t **arr = xmalloc(sizeof(tss_peak_t *) * (n ? n : 1));
 
-  // Total tags in peaks: summed in setDefaultPeakOrder() order, which is a
-  // qsort of the final library's keys with cmpPeaks.
+  // Tags in peaks, summed in setDefaultPeakOrder() order
   for (int i = 0; i < n; i++) arr[i] = &res->peaks[i];
   order_by_keys(arr, n, 2);
   if (n > 1) qsort(arr, n, sizeof(tss_peak_t *), cmp_peaks_fixed);
   res->tags_in_peaks = 0.0;
   for (int i = 0; i < n; i++) res->tags_in_peaks += arr[i]->count;
 
-  // PeakLibrary::print sorts the keys with sortPeakNames.
+  // PeakLibrary::print order
   for (int i = 0; i < n; i++) arr[i] = &res->peaks[i];
   order_by_keys(arr, n, 2);
   if (n > 1) qsort(arr, n, sizeof(tss_peak_t *), cmp_peak_output);
@@ -880,10 +846,9 @@ void tss_cluster_finish(tss_result_t *res, const tss_params_t *par,
   fprintf(stderr, "\tTotal Peaks identified = %d\n", n);
 }
 
-// PeakFinder::print for -style tss with a manual tag threshold and no input.
-// Note that HOMER prints no threshold line in this mode: its "Manual tag
-// threshold" branch tests PEAKFINDER_FILTER_MODE_POISSON a second time and
-// can never run.
+// PeakFinder::print for -style tss with a manual threshold and no input. No
+// threshold line, because HOMER's branch for it tests
+// PEAKFINDER_FILTER_MODE_POISSON twice and can never run.
 void tss_print_header(FILE *fp, const tss_result_t *res,
     const tss_params_t *par, const char *tagdir, const char *cmd) {
   fprintf(fp, "# HOMER Peaks\n");
@@ -894,7 +859,7 @@ void tss_print_header(FILE *fp, const tss_result_t *res,
   fprintf(fp, "# peak size = %d\n", par->peak_size);
   fprintf(fp, "# peaks found separately for each strand\n");
   fprintf(fp, "# minimum distance between peaks = %d\n", res->min_dist);
-  // tagAdjust*2 with tagAdjust = (int)(1/2) = 0.
+  // tagAdjust*2, with tagAdjust = (int)(1/2)
   fprintf(fp, "# fragment length = %d\n", 0);
   fprintf(fp, "# genome size = %.0lld\n", res->gsize);
   fprintf(fp, "# Total tags = %.1lf\n", res->total_tags);
@@ -930,15 +895,14 @@ void tss_print_header(FILE *fp, const tss_result_t *res,
   fprintf(fp, "\n");
 }
 
-// The normalized tag count as Peak::print writes it, with fewer decimals
-// for larger values.
+// Normalized tag count as Peak::print writes it
 int tss_format_value(char *buf, size_t size, float v) {
   if (v < 1.0) return snprintf(buf, size, "%.3f", v);
   if (v < 10.0) return snprintf(buf, size, "%.2f", v);
   return snprintf(buf, size, "%.1f", v);
 }
 
-// Peak::print with the data columns accumulated by Peak::addData.
+// Peak::print with the Peak::addData columns
 void tss_print_peaks(FILE *fp, const tss_result_t *res,
     const tss_params_t *par, const tagdir_t *td) {
   int local = par->local_fold > 0;

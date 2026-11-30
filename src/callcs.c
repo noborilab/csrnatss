@@ -35,15 +35,14 @@
 #include "tsspeaks.h"
 #include "util.h"
 
-// Fixed values in findcsRNATSS.pl.
-#define SENSE_SIZE_TSS     150   // $senseSizeTSS, the -size of the main count
+// Fixed values in findcsRNATSS.pl
+#define SENSE_SIZE_TSS     150   // $senseSizeTSS
 #define MIN_CSRNA_RATIO    "7"   // $mincsRNAforRatioCal (only printed here)
 #define FREQ_SIZE          2000  // $freqSize
 #define NA_THRESH          -1e10 // initial $inputThresh, $rnaThresh, ...
 
-// Options. Most are kept as the strings given on the command line, because
-// the Perl script prints them verbatim; the defaults are what Perl prints
-// for the numeric literals in the script (2.0 prints as "2").
+// Options stay strings because the Perl script prints them verbatim; the
+// defaults are spelled as Perl prints the script's literals (2.0 as "2").
 typedef struct {
   const char *tagdir, *inputdir, *rnadir, *gtf, *prefix, *genome;
   const char *size, *ntag, *L, *mindist;
@@ -88,7 +87,7 @@ static void usage_call(FILE *fp) {
     "FASTA directories.\n");
 }
 
-// Quantification (annotatePeaks.pl -d, i.e. getPeakTags) ------------------------------
+// annotatePeaks.pl -d, i.e. getPeakTags ----------------------------------------
 
 typedef struct {
   int start, end;      // getPeakTags window
@@ -96,14 +95,9 @@ typedef struct {
   int keep;            // region present in annotatePeaks.pl's position file
 } window_t;
 
-// Counts, for every peak, the tags of one directory in the sense and
-// antisense windows, as getPeakTags does: the regions of a chromosome are
-// inserted in file order (the order of findPeaks' output), sorted three
-// times by ChrPeaks::sort (after reading and after each of getPeakTags' two
-// setPeakTagSize calls; each sort sees the same comparisons, but an unstable
-// qsort of an already sorted array can still move tied regions) and then
-// counted with ChrPeaks::countPeakTagsLowMemory. A chromosome without a tag
-// file in the directory counts 0.
+// getPeakTags sorts each chromosome's regions three times (after reading and
+// after each setPeakTagSize call) before ChrPeaks::countPeakTagsLowMemory.
+// The repeats matter, because qsort() can move ties in a sorted array.
 static void quantify(const tagdir_t *dir, const tss_result_t *res,
     const tagdir_t *cs, window_t *const *win, int nwin, double **out) {
   int n = res->npeaks;
@@ -153,7 +147,6 @@ static void quantify(const tagdir_t *dir, const tss_result_t *res,
         idx[m] = i;
         m++;
       }
-      // Remember which peak each region belongs to through the sorts.
       for (int k = 0; k < m; k++) reg[k].pid = idx[k];
       for (int t = 0; t < 3; t++) tss_sort_chr(arr, m);
       tss_count_tags(arr, m, &ct);
@@ -168,13 +161,13 @@ static void quantify(const tagdir_t *dir, const tss_result_t *res,
   free(first);
 }
 
-// Main ------------------------------------------------------------------------------
+// Main -----------------------------------------------------------------------
 
 typedef struct {
   char cs[48], in[48];          // csRNA, csRNAinput
   char rcs[48], rin[48];        // rev-csRNA, rev-csRNAinput
   char fold[40], revfold[40];
-  double foldv;                 // the fold as Perl keeps it, for comparisons
+  double foldv;                 // unrounded, as Perl compares it
   int has_rev;
   int good;
   char status[32];
@@ -196,9 +189,8 @@ static void close_out(FILE *fp, const char *path) {
   if (fclose(fp) != 0) quit("Error writing %s", path);
 }
 
-// A value in [0, 1) derived from the command line, printed where HOMER
-// reports the random number behind its temporary file names. csrnatss uses
-// no temporary files, and a fixed value keeps repeated runs identical.
+// Stands in for HOMER's temporary file "random number", derived from the
+// command line so that repeated runs give identical files.
 static double run_number(const char *cmd) {
   unsigned long long h = 1469598103934665603ULL;
   for (const char *c = cmd; *c; c++) {
@@ -231,8 +223,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   o.bi = "2";
   o.maxinput = "30000000000";   // 3e10 as Perl prints it
 
-  // findcsRNATSS.pl's option loop. Options taking a value read the next
-  // argument whatever it is, as the Perl script does.
+  // As in findcsRNATSS.pl, a value is the next argument whatever it is.
   for (int i = 2; i < argc; i++) {
     const char *a = argv[i];
     const char **dst = NULL;
@@ -259,10 +250,9 @@ int cmd_call(int argc, char **argv, const char *cmd) {
       *dst = argv[++i];
       continue;
     }
-    // Options that only matter with RNA-seq, or not at all: -minDistDiff
-    // only changes a warning on stderr, -maxRNALog2Fold needs -rna,
-    // -noFilterRNA sets its flag to 0 in the Perl script (so it never has an
-    // effect), -cpu only sets parallelism.
+    // -maxRNALog2Fold and -rnaseqStrand need -rna, -minDistDiff only changes
+    // a warning, -cpu only sets parallelism, and the Perl script never acts
+    // on -noFilterRNA.
     if (strcmp(a, "-minDistDiff") == 0 || strcmp(a, "-maxRNALog2Fold") == 0 ||
         strcmp(a, "-rnaseqStrand") == 0 || strcmp(a, "-cpu") == 0) {
       if (i + 1 >= argc) quit("Missing value for %s", a);
@@ -287,7 +277,6 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     if (stat(o.gtf, &gst) != 0 || !S_ISREG(gst.st_mode)) {
       quit("Could not open GTF file %s", o.gtf);
     }
-    // -metagene only runs with annotation; its profile is not ported yet.
     if (o.metagene) quit("-metagene is not supported yet");
   }
   if (o.rnadir != NULL) quit("-rna is not supported yet");
@@ -299,8 +288,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
           "genome names and FASTA directories are not supported yet)", o.genome);
     }
     size_t gl = strlen(o.genome);
-    // annotatePeaks.pl strips a trailing "r" from the genome argument (its
-    // masked-genome convention), which breaks a FASTA path ending in r.
+    // annotatePeaks.pl takes a trailing "r" to mean a masked genome.
     if (gl > 0 && o.genome[gl - 1] == 'r') {
       quit("A FASTA path ending in 'r' is misread by annotatePeaks.pl as a "
           "masked genome request; rename %s", o.genome);
@@ -309,8 +297,8 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   }
   int have_input = o.inputdir != NULL && o.inputdir[0] != '\0';
 
-  // Initial TSS clusters: findPeaks "$tagDir" -style tss -L $localFold
-  // -size $tssSize -ntagThreshold $tagThreshold $minDist
+  // findPeaks "$tagDir" -style tss -L $localFold -size $tssSize
+  // -ntagThreshold $tagThreshold $minDist
   tss_params_t tp;
   tss_params_default(&tp);
   tss_params_set(&tp, "-L", o.L);
@@ -325,11 +313,9 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   tss_cluster_run(&res, &tp, td);
   int n = res.npeaks;
 
-  // Windows: annotatePeaks.pl -size 150 resizes with adjustPeakFile.pl and
-  // getPeakTags counts -75..75 around the new centre; the antisense count
-  // uses adjustPeakFile.pl -flipStrand -size $antisenseSize and counts the
-  // whole region. Regions starting before position 0 are dropped by
-  // bed2pos.pl, whose check for a peak file wants an unsigned start.
+  // annotatePeaks.pl -size 150 counts -75..75 around the adjusted centre;
+  // the antisense window (adjustPeakFile.pl -flipStrand) is counted whole.
+  // bed2pos.pl drops regions starting before 0.
   adjust_t sense = adjust_spec("150", "-size");
   adjust_t anti = adjust_spec(o.antisense, "-antisenseRegion");
   int half_sense = SENSE_SIZE_TSS / 2;
@@ -375,9 +361,8 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   row_t *rows = xcalloc(n ? n : 1, sizeof(row_t));
   int noverinput = 0, noverrna = 0, noverboth = 0, nbi = 0, ndistal = 0;
   int ncodes_uu = 0, ncodes_u = 0;
-  // The Perl script computes the fold over input for every cluster in the
-  // second quantification pass (line 360) and the antisense ratio later
-  // (line 994); either can die, before any output exists.
+  // The input fold (findcsRNATSS.pl line 360) and the antisense ratio (line
+  // 994) can both die before any output exists.
   for (int i = 0; i < n; i++) {
     row_t *r = &rows[i];
     normalized_count(r->cs, sizeof(r->cs), cs_counts[0][i], cs_tot);
@@ -391,8 +376,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     }
   }
 
-  // With a GTF, the annotation block and the threshold selection run here,
-  // between the two loops above (findcsRNATSS.pl lines 378-871).
+  // findcsRNATSS.pl lines 378-871
   annot_result_t ann;
   memset(&ann, 0, sizeof(ann));
   if (o.gtf != NULL) {
@@ -410,9 +394,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     ao.prefix = o.prefix;
     annot_run(&ao, &res, td, &ann);
   }
-  // $inputThresh: learned from the annotation, capped at -maxInputLog2Fold,
-  // otherwise -defaultLog2Fold when there is an input library. Printed as
-  // Perl prints the number, or as the option string where it is one.
+  // $inputThresh, printed as Perl prints the number or as the option string
   char thresh_str[64];
   double input_thresh = NA_THRESH;
   perl_fmt(NA_THRESH, thresh_str, sizeof(thresh_str));
@@ -447,8 +429,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     row_t *r = &rows[i];
     int good = 1;
     snprintf(r->status, sizeof(r->status), "FP");
-    // Perl compares the stored number, not its printed form, so a fold equal
-    // to the learned threshold is not over it.
+    // A fold equal to the threshold is not over it.
     if (!ti || r->foldv > input_thresh) {
       noverinput++;
     } else {
@@ -461,13 +442,11 @@ int cmd_call(int argc, char **argv, const char *cmd) {
       snprintf(r->status, sizeof(r->status), "valid");
     }
     r->good = good;
-    // Promoter-distal: no annotated TSS on the chromosome, or farther than
-    // -dist from the closest one.
     r->distal = o.gtf == NULL || !ann.rows[i].has_dist ||
         labs(ann.rows[i].dist) > dist_thresh;
     if (good && r->distal) ndistal++;
-    // Without RNA-seq every cluster is "unstable" (U); a second U is added
-    // for bidirectional clusters because the antisense RNA level is 'na'.
+    // Without RNA-seq every cluster is unstable (U), and a bidirectional one
+    // gets a second U because its antisense RNA level is 'na'.
     r->bi = r->has_rev && perl_num(r->rcs) > bi_thresh;
     snprintf(r->re, sizeof(r->re), r->bi ? "UU" : "U");
     if (good) {
@@ -504,9 +483,6 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     for (int k = 0; k < 2; k++) {
       FILE *fp = k == 0 ? fall : ftss;
       if (k == 1 && !r->good) continue;
-      // Columns from the initial annotatePeaks.pl call: the score and focus
-      // ratio as findPeaks printed them. Without a GTF there is no
-      // annotation and the closest TSS is NA.
       const annot_row_t *a = o.gtf != NULL ? &ann.rows[i] : NULL;
       fprintf(fp, "TSS-%s:%d-%d,%c\t%s\t%d\t%d\t%c\t%s\t%.3f", chr, p->start,
           p->end, dir, chr, p->start, p->end, dir, vbuf, p->focus_ratio);
@@ -517,8 +493,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
       } else {
         fprintf(fp, "\tna\tna\tna\tna");
       }
-      // Closest TSS Symbol, distance, then (in this order, despite the
-      // header) the gene and the transcript, and the type.
+      // Gene before transcript, despite the header
       if (a && a->has_dist) {
         fprintf(fp, "\t%s\t%ld\t%s\t%s\t%s", a->symbol ? a->symbol : "", a->dist,
             a->gene ? a->gene : "", a->trans, a->type ? a->type : "");
@@ -547,8 +522,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   fprintf(fs, "\ttotal over rna  \t%d\n", noverrna);
   fprintf(fs, "\ttotal over both \t%d\n", noverboth);
   if (ntss == 0) {
-    // The next line divides by the number of valid clusters; Perl dies
-    // there, so the report stops here and nothing later is written.
+    // Perl dies dividing by ntss in the next line.
     close_out(fs, stats_path);
     fprintf(stderr, "Illegal division by zero at %s line 1162.\n", SCRIPT);
     return PERL_DIE_PLAIN;
@@ -590,7 +564,6 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   fprintf(fs, "\n");
   close_out(fs, stats_path);
 
-  // The Perl script echoes the report to stderr.
   FILE *rf = fopen(stats_path, "r");
   if (rf != NULL) {
     char buf[4096];
@@ -599,8 +572,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     fclose(rf);
   }
 
-  // <prefix>.tss.txt.freq.tsv: annotatePeaks.pl <prefix>.tss.txt <genome>
-  // -size 2000 -hist 1 -di, on the valid clusters.
+  // <prefix>.tss.txt.freq.tsv
   if (fasta != NULL) {
     adjust_t fa = adjust_spec("2000", "-size");
     seq_region_t *sr = xmalloc(sizeof(seq_region_t) * (ntss ? ntss : 1));

@@ -27,8 +27,6 @@
 #include <string.h>
 #include "homerutil.h"
 
-// Chromosome ordering -------------------------------------------------------
-
 typedef struct {
   char name[24];
   int index;
@@ -47,8 +45,7 @@ static void chr_index_add(const char *name, int index) {
   chr_index_n++;
 }
 
-// The list is built exactly as in chrcmp(): chr0..chr100 with their
-// _random, L, L_random, R and R_random variants, then a fixed tail.
+// Built in the same order as the list in chrcmp().
 static void chr_index_init(void) {
   static const char *tail[] = {
     "chrI", "chrII", "chrIII", "chrIV", "chrV", "chrVI", "chrVII", "chrVIII",
@@ -104,11 +101,8 @@ int homer_chrcmp(const char *c1, const char *c2) {
   return sc;
 }
 
-// Hashing --------------------------------------------------------------------
-
 unsigned int homer_hash(const char *str) {
-  // Plain char, like HOMER, so a high-bit byte hashes the same way as the
-  // HOMER binary built on the same platform.
+  // Plain char as in HOMER, so high-bit bytes hash as they do there.
   unsigned int hash = 5381;
   int c = *str++;
   while (c) {
@@ -117,8 +111,6 @@ unsigned int homer_hash(const char *str) {
   }
   return hash;
 }
-
-// Field splitting and parsing ---------------------------------------------------
 
 void homer_split(char *s, char **cols, int *ncols, int maxcols) {
   cols[0] = s;
@@ -135,9 +127,8 @@ void homer_split(char *s, char **cols, int *ncols, int maxcols) {
   *ncols = n;
 }
 
-// sscanf("%d") skips leading white space, takes an optional sign and then
-// digits. Up to nine digits cannot overflow an int, so only those are handled
-// here; anything longer or unusual is left to sscanf itself.
+// Fast path for up to nine digits, which cannot overflow; the rest goes to
+// sscanf().
 void homer_scan_int(const char *s, int *out) {
   const char *c = s;
   int neg = 0;
@@ -160,10 +151,8 @@ void homer_scan_int(const char *s, int *out) {
   (void)sscanf(s, "%d", out);
 }
 
-// The fast path only accepts an unsigned integer of at most seven digits,
-// optionally followed by a decimal point and zeros, which converts to float
-// exactly. Other values (fractions, exponents, signs) go through sscanf("%f")
-// so they round exactly as they do in HOMER.
+// Fast path only for integers of up to seven digits (optionally with ".0"),
+// which are exact in float; anything else must round as sscanf("%f") does.
 void homer_scan_float(const char *s, float *out) {
   const char *c = s;
   int v = 0, nd = 0;
@@ -185,11 +174,8 @@ void homer_scan_float(const char *s, float *out) {
   (void)sscanf(s, "%f", out);
 }
 
-// Poisson statistics (statistics.cpp) -----------------------------------------
-
-// HOMER keeps these in single precision (gammln and factln return float), and
-// the rounding matters for exact p-values. factln() caches its results; the
-// cache does not change any value, so it is only allocated on first use.
+// statistics.cpp. gammln() and factln() return float as in HOMER, and that
+// rounding shows in the p-values.
 
 #define HYPERGEO_CACHE_SIZE 1000000
 
@@ -227,9 +213,8 @@ static float factln(int nn) {
   }
 }
 
-// The expression is kept as in HOMER: with Clang's default floating point
-// contraction the multiply and the first subtraction fuse into one
-// instruction (fnmsub on arm64), and HOMER's binary was built the same way.
+// Keep this expression as it is in HOMER, so that Clang fuses the multiply
+// and the first subtraction (fnmsub on arm64) as it did when building HOMER.
 double homer_log_poisson(int x, double lambda) {
   double rv = ((double)x) * log(lambda) - lambda - factln(x);
   return rv;

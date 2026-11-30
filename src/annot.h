@@ -21,15 +21,10 @@
  *
  */
 
-// The annotation path of findcsRNATSS.pl (-gtf): everything the GTF adds to
-// a run without RNA-seq. It reproduces parseGTF.pl (tss and exons modes),
-// the region files the Perl script derives from it with adjustPeakFile.pl
-// and egrep, the two mergePeaks -cobound runs (annotation of the TSS
-// clusters, and exclusion of false-positive exons near true positives),
-// getPeakTags -center on the true and false positive regions, their
-// quantification with annotatePeaks.pl, and the choice of the input
-// threshold from the two distributions (inputDistribution.txt). It also
-// fills the annotation columns of the TSS tables.
+// The -gtf path of findcsRNATSS.pl without RNA-seq, covering parseGTF.pl,
+// the mergePeaks -cobound runs, getPeakTags -center and annotatePeaks.pl on
+// the true and false positive regions, the input threshold learned from them
+// (inputDistribution.txt) and the annotation columns of the TSS tables.
 
 #ifndef CSRNATSS_ANNOT_H
 #define CSRNATSS_ANNOT_H
@@ -48,7 +43,7 @@ typedef struct annot_opts_s {
   const char *prefix;         // for <prefix>.inputDistribution.txt
 } annot_opts_t;
 
-// Per-cluster annotation columns (index-aligned with the clusters).
+// Annotation columns, one row per cluster
 typedef struct annot_row_s {
   const char *ann;            // "annotation"
   char *anngene;              // "gene associated with annotation"
@@ -66,8 +61,7 @@ typedef struct annot_result_s {
   int ntp, nfp;               // Total TP / FP regions
 } annot_result_t;
 
-// Runs the annotation steps for the clusters in res (findPeaks output
-// order). May exit like Perl does when a log2 ratio divides by zero.
+// May exit like Perl does when a log2 ratio divides by zero.
 void annot_run(const annot_opts_t *o, const tss_result_t *res,
     const tagdir_t *td, annot_result_t *out);
 void annot_free(annot_result_t *out, int n);

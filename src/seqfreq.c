@@ -30,10 +30,8 @@
 
 // SeqTag.h
 #define MAX_SEQ_EXTRACT_BUFFER 50000000
-// fgets() buffer used by extractSequence (SeqTag.cpp BUFFER)
+// SeqTag.cpp BUFFER
 #define EXTRACT_BUFFER 100000
-
-// Frequency accumulator (NucleotideFreq) --------------------------------------
 
 typedef struct {
   int length;
@@ -54,9 +52,7 @@ static int mono_index(char c) {
   }
 }
 
-// NucleotideFreq::addSequence with weight 1, keeping only what
-// NucleotideFreq::print reports (the GC statistics it also gathers are not
-// part of the output).
+// NucleotideFreq::addSequence with weight 1, minus the unused GC statistics.
 static void nucfreq_add(nucfreq_t *nf, const char *seq) {
   int len = (int)strlen(seq);
   int cur = len > nf->length ? nf->length : len;
@@ -78,8 +74,7 @@ static void nucfreq_add(nucfreq_t *nf, const char *seq) {
   }
 }
 
-// Sequence clean-up (cleanUpSeq and revopp in SeqTag.cpp) -----------------------
-
+// cleanUpSeq and revopp in SeqTag.cpp
 static void clean_up_seq(char *seq) {
   for (char *c = seq; *c; c++) {
     if (*c > 47 && *c < 58) {
@@ -130,7 +125,7 @@ static void revopp(char *seq) {
   }
 }
 
-// Extraction (ChrPeaks::extractSequence) -------------------------------------------
+// ChrPeaks::extractSequence --------------------------------------------------
 
 typedef struct {
   char *s;
@@ -161,11 +156,9 @@ static void add_to_freq(void *data, const seq_region_t *r, const char *seq) {
   nucfreq_add((nucfreq_t *)data, seq);
 }
 
-// The sequence assembled for one region. HOMER pads a region starting
-// before the chromosome with N and then still copies the full region length
-// (it adds the shift to slen only after setting it to zero), so such
-// sequences come out longer than requested; a region running past the end
-// keeps what there is. Both are reproduced as written.
+// HOMER pads a region starting before the chromosome with N but still copies
+// the full length after it (sindex is zeroed before it is added to slen), so
+// such sequences come out too long, which is reproduced here.
 static void extract_one(sbuf_t *b1, long cur_start, sbuf_t *b2,
     const seq_region_t *r, long slen, long len_cur_seq) {
   long sindex = (r->start - 1) - cur_start;
@@ -221,8 +214,7 @@ static void chr_extract(FILE *fpin, seq_region_t **peaks, int n, sink_t *nf,
 
   off_t last_pos = ftello(fpin);
   while (fgets(buffer, EXTRACT_BUFFER, fpin) != NULL) {
-    // HOMER tests for '\r' at the old length after removing '\n', so CRLF
-    // files keep their '\r' (which later becomes an N).
+    // HOMER tests for '\r' at the old length, so CRLF files keep it as an N.
     size_t line_len = strlen(buffer);
     if (line_len > 0 && buffer[line_len - 1] == '\n') buffer[line_len - 1] = '\0';
     if (line_len > 0 && buffer[line_len - 1] == '\r') buffer[line_len - 1] = '\0';
@@ -293,7 +285,7 @@ static void chr_extract(FILE *fpin, seq_region_t **peaks, int n, sink_t *nf,
     }
   }
 
-  // Regions that run to (or past) the end of the chromosome.
+  // Regions running to or past the end of the chromosome
   for (int i = done; i < n; i++) {
     if (finished[i]) continue;
     if (peaks[i]->start - 1 >= total_len) break;
@@ -305,9 +297,8 @@ static void chr_extract(FILE *fpin, seq_region_t **peaks, int n, sink_t *nf,
   free(finished);
 }
 
-// cmpPeaks on the coordinates read from the position file (tagStart and
-// tagEnd equal start and end there). Ties are regions with identical
-// coordinates and strand, whose sequences are identical too.
+// cmpPeaks with tagStart/tagEnd equal to start/end. Ties have identical
+// sequences, so their order does not matter.
 static int cmp_region(const void *a, const void *b) {
   const seq_region_t *x = *(seq_region_t *const *)a;
   const seq_region_t *y = *(seq_region_t *const *)b;
@@ -319,9 +310,8 @@ static int cmp_region(const void *a, const void *b) {
   return 0;
 }
 
-// PeakLibrary::extractSequence for a single FASTA file: chromosomes are
-// visited in file order, and a chromosome's regions are extracted when its
-// header is first seen (again if the same name reappears later).
+// PeakLibrary::extractSequence for one FASTA file, in file order (a
+// chromosome that reappears is extracted again).
 static int extract_all(const char *fasta, seq_region_t *regions, int n,
     sink_t *nf) {
   FILE *fp = fopen(fasta, "r");
@@ -343,7 +333,6 @@ static int extract_all(const char *fasta, seq_region_t *regions, int n,
     if (buffer[0] == '>') {
       header_name(buffer, cur);
       if (strcmp(cur, last) != 0) {
-        // Binary search for the chromosome's block in the sorted array.
         int lo = 0, hi = n;
         while (lo < hi) {
           int mid = (lo + hi) / 2;
@@ -371,12 +360,10 @@ static int extract_all(const char *fasta, seq_region_t *regions, int n,
   return 0;
 }
 
-// Output ------------------------------------------------------------------------------
+// Output ---------------------------------------------------------------------
 
-// homerTools freq prints each frequency with "%lf" (or "0.0" when nothing
-// was counted) and annotatePeaks.pl reads it back as a Perl number, divides
-// it by the number of values in its 1 bp bin (one) and prints it with Perl's
-// default "%.15g". Going through the same text keeps the digits identical.
+// homerTools freq prints "%lf" (or "0.0" when empty), which annotatePeaks.pl
+// reads back and prints as "%.15g"; going through the text keeps the digits.
 static void print_value(FILE *out, double v, int empty) {
   char tmp[64];
   if (empty) {
@@ -402,9 +389,8 @@ int seqfreq_histogram(FILE *out, const char *fasta, seq_region_t *regions,
   static const char *names[] = {"A", "C", "G", "T", "A/T", "C/G", "A/G", "C/T",
     "AA", "AC", "AG", "AT", "CA", "CC", "CG", "CT", "GA", "GC", "GG", "GT",
     "TA", "TC", "TG", "TT"};
-  // With no sequence at all homerTools freq dereferences its unallocated
-  // matrix and crashes before its buffered output is written, so
-  // annotatePeaks.pl gets no columns and prints positions only.
+  // With no sequence homerTools freq crashes before writing anything, so
+  // annotatePeaks.pl prints positions only.
   int have = rc == 0 && nf.nseq > 0;
   fprintf(out, "Distance from Center (cmd=%s)", cmd);
   if (have) {

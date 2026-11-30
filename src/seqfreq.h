@@ -21,13 +21,8 @@
  *
  */
 
-// Nucleotide and dinucleotide frequencies around TSS clusters, reproducing
-// what findcsRNATSS.pl writes to <prefix>.tss.txt.freq.tsv with
-// `annotatePeaks.pl <prefix>.tss.txt <fasta> -size 2000 -hist 1 -di`:
-// sequences are cut from a single FASTA file as `homerTools extract` does
-// (PeakLibrary::extractSequence and ChrPeaks::extractSequence in SeqTag.cpp),
-// counted per position as `homerTools freq` does (NucleotideFreq), and
-// printed as annotatePeaks.pl's histogram.
+// <prefix>.tss.txt.freq.tsv as `annotatePeaks.pl ... -size 2000 -hist 1 -di`
+// writes it, via `homerTools extract` and `homerTools freq`.
 
 #ifndef CSRNATSS_SEQFREQ_H
 #define CSRNATSS_SEQFREQ_H
@@ -41,16 +36,12 @@ typedef struct seq_region_s {
   int id;           // caller's index, passed back by seqfreq_extract
 } seq_region_t;
 
-// Extracts every region from the FASTA file and writes the histogram with
-// positions offset .. offset + 2 * |offset| (annotatePeaks prints one more
-// bin than homerTools counts, which comes out as a row of zeros), using the
-// first maxlen bases of each sequence. cmd is the annotatePeaks.pl command
-// shown in the header. Returns 0 on success.
+// Positions run from offset to offset + 2 * |offset|, one bin more than
+// homerTools counts, so the last row is zeros. Returns 0 on success.
 int seqfreq_histogram(FILE *out, const char *fasta, seq_region_t *regions,
     int n, int offset, int maxlen, const char *cmd);
 
-// `homerTools extract <regions> <fasta>`: calls fn for every sequence in
-// the order homerTools writes them (FASTA order, then position).
+// `homerTools extract`, calling fn for each sequence in homerTools' order
 int seqfreq_extract(const char *fasta, seq_region_t *regions, int n,
     void (*fn)(void *data, const seq_region_t *r, const char *seq), void *data);
 

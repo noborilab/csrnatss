@@ -21,8 +21,6 @@
  *
  */
 
-// Perl-side HOMER behaviour shared by the commands (see perlish.c).
-
 #ifndef CSRNATSS_PERLISH_H
 #define CSRNATSS_PERLISH_H
 
@@ -30,11 +28,8 @@
 
 #define SCRIPT "findcsRNATSS.pl"
 
-// Perl's die exits with the current errno when it is set. Inside the loops
-// that read annotatePeaks.pl output it is ENOTTY (25), left by Perl's own
-// buffering check on the file handle, which is what findcsRNATSS.pl exits
-// with there; at the division in the stats report errno is clear and the
-// status is 255.
+// Perl's die exits with errno if set. While reading annotatePeaks.pl output
+// that is ENOTTY (25) from Perl's buffering check; otherwise the status is 255.
 #define PERL_DIE_READING 25
 #define PERL_DIE_PLAIN   255
 
@@ -43,11 +38,11 @@ const char *perl_fmt(double v, char *buf, size_t n);
 double perl_log2_ratio(double a, double b, double pc, int line);
 char *perl_tag_total(const char *dir);
 
-// adjustPeakFile.pl -size (and -move): sizes are inclusive.
+// adjustPeakFile.pl -size and -move, with inclusive sizes
 typedef struct {
-  int ok;       // 0 if adjustPeakFile.pl would refuse the size (end < start)
+  int ok;       // 0 if adjustPeakFile.pl would refuse the size
   long move;
-  long size;    // inclusive length
+  long size;
   long half;
 } adjust_t;
 

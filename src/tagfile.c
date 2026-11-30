@@ -42,10 +42,8 @@ tagfile_t *tagfile_open(const char *path) {
   return tf;
 }
 
-// gzgets() stops after a newline or size - 1 bytes, exactly like fgets().
-// At the end of the data gzerror() reports Z_OK; anything else (a corrupt
-// or truncated gzip stream gives Z_DATA_ERROR or Z_BUF_ERROR) is fatal, so
-// a damaged file can never pass for a shorter one.
+// gzgets() behaves like fgets(). Any error other than Z_OK at the end is
+// fatal, so a truncated gzip file cannot pass for a shorter one.
 char *tagfile_gets(tagfile_t *tf, char *buf, int size) {
   char *r = gzgets(tf->gz, buf, size);
   if (r == NULL) {

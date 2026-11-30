@@ -38,13 +38,8 @@ static int chrcmp_index(const void *a, const void *b) {
   return homer_chrcmp(sort_names[*(const int *)a], sort_names[*(const int *)b]);
 }
 
-// TagLibrary::readTagInfo. Only the keys that can influence findPeaks with
-// -style tss are kept: the totals on the genome= line, gsizeEstimate (it
-// replaces the default genome size in PeakFinder::checkParameters), and the
-// flags that change how tags are read. fragmentLengthEstimate and
-// peakSizeEstimate are parsed by HOMER too, but -style tss overrides the
-// fragment length (it is set to 1 in findPeaks.cpp) and always passes a peak
-// size, so they cannot affect the output.
+// TagLibrary::readTagInfo, keeping only what matters for -style tss, which
+// fixes the fragment length at 1 and always sets a peak size.
 static void read_tag_info(tagdir_t *td) {
   size_t len = strlen(td->dir);
   char *path = xmalloc(len + 16);
@@ -110,10 +105,8 @@ tagdir_t *tagdir_open(const char *dir) {
   int cap = 0;
   int *gz = NULL;
   while ((e = readdir(d)) != NULL) {
-    // TagLibrary::readTagDirectory takes every "<chr>.tags.tsv" file (the
-    // test is on the suffix, so even ".tags.tsv" alone names chromosome "").
-    // HOMER cannot read gzip-compressed tag files; here "<chr>.tags.tsv.gz"
-    // is accepted as well and gives exactly the same results.
+    // TagLibrary::readTagDirectory matches on the suffix, so ".tags.tsv"
+    // alone is chromosome "". The .gz variant is our own addition.
     const char *f = e->d_name;
     size_t flen = strlen(f);
     size_t clen;
@@ -150,9 +143,7 @@ tagdir_t *tagdir_open(const char *dir) {
     td->nchr++;
   }
   closedir(d);
-  // findPeaks visits chromosomes in chrcmp order. chrcmp is a total order
-  // on distinct names, so any sort gives the same result. The compression
-  // flag travels with the name through an index sort.
+  // chrcmp is a total order on distinct names, so qsort() is safe here.
   int *idx = xmalloc(sizeof(int) * (td->nchr ? td->nchr : 1));
   for (int i = 0; i < td->nchr; i++) idx[i] = i;
   sort_names = td->chr;
@@ -196,8 +187,7 @@ int homer_cmp_tags(const void *a, const void *b) {
   char bd = ((const homer_tag_t *)b)->d;
   if (ad < bd) return -1;
   if (ad > bd) return 1;
-  // HOMER stores the lengths in char variables here, so they are compared
-  // modulo 256 (and signed or not depending on the platform's char).
+  // HOMER compares the lengths as char, i.e. modulo 256.
   char al = (char)((const homer_tag_t *)a)->len;
   char bl = (char)((const homer_tag_t *)b)->len;
   if (al < bl) return -1;
@@ -205,12 +195,9 @@ int homer_cmp_tags(const void *a, const void *b) {
   return 0;
 }
 
-// ChrTags::readTagFile followed by ChrTags::optimizeTags. A file whose
-// positions never decrease is used as is, without merging duplicate records,
-// because optimizeTags returns early when optimizedFlag is set. Paired-end
-// directories are read as single reads (findPeaks calls setSingleRead(1)),
-// and in that case ChrTags::loadTags sets optimizeOverride, so the tags are
-// always sorted and merged.
+// ChrTags::readTagFile and optimizeTags. Sorted files are used as they are,
+// duplicates included, because optimizedFlag makes optimizeTags return
+// early; paired-end directories set optimizeOverride and are always merged.
 void tagdir_load_chr(const tagdir_t *td, int i, chrtags_t *ct) {
   const char *path = td->path[i];
   tagfile_t *tf = tagfile_open(path);
@@ -224,8 +211,8 @@ void tagdir_load_chr(const tagdir_t *td, int i, chrtags_t *ct) {
   char *buf = xmalloc(HOMER_LINE_BUFFER);
   char *cols[MAX_COLS];
   int ncols;
-  // These persist across lines in HOMER, so a field that fails to parse
-  // keeps the value from the previous line.
+  // These persist across lines, so an unparsable field keeps the previous
+  // value.
   int pos = 0, dir = 0, tlen = -1;
   float count = 0;
   int sorted = 1;

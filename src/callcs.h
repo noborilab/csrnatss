@@ -21,11 +21,8 @@
  *
  */
 
-// The `call` command: findcsRNATSS.pl (HOMER) on the path without gene
-// annotation, i.e. no -gtf and -genome either omitted, "none" or a FASTA
-// file. Everything the Perl script runs on that path is reproduced here:
-// the initial findPeaks call, the annotatePeaks.pl/getPeakTags
-// quantifications, the input filter and the four output files.
+// The `call` command, a port of findcsRNATSS.pl without RNA-seq (-gtf is
+// handled in annot.c).
 
 #ifndef CSRNATSS_CALLCS_H
 #define CSRNATSS_CALLCS_H

@@ -21,10 +21,6 @@
  *
  */
 
-// csrnatss: a standalone C port of HOMER's csRNA-seq transcription start
-// site caller (findcsRNATSS.pl). This is stage 1, the `findpeaks` command,
-// which reproduces `findPeaks <tagdir> -style tss` exactly.
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -108,8 +104,7 @@ static int cmd_findpeaks(int argc, char **argv, char *cmd) {
   tss_params_t par;
   tss_params_default(&par);
 
-  // Values are parsed with sscanf like findPeaks.cpp does, so malformed
-  // numbers behave the same (the default is kept).
+  // Malformed numbers keep the default, as with findPeaks' sscanf().
   for (int i = 2; i < argc; i++) {
     const char *a = argv[i];
     if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) {
@@ -143,7 +138,7 @@ static int cmd_findpeaks(int argc, char **argv, char *cmd) {
   FILE *fp = stdout;
   char *autofile = NULL;
   if (outfile != NULL && strcmp(outfile, "auto") == 0) {
-    // findPeaks.cpp: "-o auto" means <tag directory>/tsr.txt for -style tss.
+    // findPeaks.cpp writes <tag directory>/tsr.txt for -style tss
     size_t len = strlen(dir) + 16;
     autofile = xmalloc(len);
     snprintf(autofile, len, "%s/tsr.txt", dir);

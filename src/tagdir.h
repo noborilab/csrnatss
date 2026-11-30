@@ -21,18 +21,15 @@
  *
  */
 
-// Reading HOMER tag directories the way findPeaks does: tagInfo.txt is parsed
-// by TagLibrary::readTagInfo, the chromosomes are whatever <chr>.tags.tsv
-// files exist (TagLibrary::readTagDirectory), and each chromosome is loaded
-// by ChrTags::readTagFile plus ChrTags::optimizeTags. Only one chromosome is
-// held in memory at a time.
+// HOMER tag directories as findPeaks reads them (TagLibrary::readTagInfo,
+// readTagDirectory, ChrTags::readTagFile and optimizeTags), one chromosome
+// at a time.
 
 #ifndef CSRNATSS_TAGDIR_H
 #define CSRNATSS_TAGDIR_H
 
-// Same layout as HOMER's Tag class (SeqTag.h). qsort() with HOMER's
-// comparators must see the same element size and contents for tied elements
-// to end up in the same order.
+// Same layout as HOMER's Tag class (SeqTag.h), so that qsort() leaves ties
+// in the same order.
 typedef struct homer_tag_s {
   int p;      // 1-based 5' position
   int len;    // read length (-1 if absent)
@@ -65,12 +62,10 @@ typedef struct chrtags_s {
 tagdir_t *tagdir_open(const char *dir);
 void tagdir_free(tagdir_t *td);
 
-// Loads chromosome i of the directory into ct, reusing its buffer.
 void tagdir_load_chr(const tagdir_t *td, int i, chrtags_t *ct);
 void chrtags_free(chrtags_t *ct);
 
-// HOMER's cmpTags (SeqTag.cpp), including its comparison of read lengths
-// after truncation to char.
+// cmpTags (SeqTag.cpp), which compares read lengths truncated to char.
 int homer_cmp_tags(const void *a, const void *b);
 
 #endif

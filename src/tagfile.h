@@ -21,11 +21,8 @@
  *
  */
 
-// Line reader for tag directory files. Everything that reads tags.tsv or
-// tagInfo.txt goes through zlib's gzFile, which reads gzip files (including
-// ones made of several concatenated members) and plain files alike. Lines
-// are returned with fgets() semantics (a line longer than the buffer comes
-// back in several pieces), because that is how HOMER reads them.
+// Reads tag directory files, gzipped or plain, with fgets() semantics as
+// HOMER does (long lines come back in pieces).
 
 #ifndef CSRNATSS_TAGFILE_H
 #define CSRNATSS_TAGFILE_H

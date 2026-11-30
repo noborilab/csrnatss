@@ -21,41 +21,30 @@
  *
  */
 
-// Small pieces of HOMER behaviour that several modules depend on: the
-// chromosome ordering (chrcmp), the string hash behind HOMER's Hashtable,
-// its tab splitter, sscanf-compatible field parsing and the Poisson helpers
-// from statistics.cpp.
-
 #ifndef CSRNATSS_HOMERUTIL_H
 #define CSRNATSS_HOMERUTIL_H
 
-// HOMER's fgets() buffer for tag files and tagInfo.txt (SeqTag.cpp BUFFER).
+// SeqTag.cpp BUFFER, HOMER's fgets() size for tag files and tagInfo.txt
 #define HOMER_LINE_BUFFER 100000
 
-// Hashtable sizes used by the PeakLibrary objects in findPeaks: the putative
-// peak library is created with PeakLibrary(10000000) in
-// TagLibrary::findPutativePeaks, every later one with the default
-// PEAK_LIBRARY_DEFAULT_SIZE (SeqTag.h).
+// PeakLibrary hash sizes, PeakLibrary(10000000) in
+// TagLibrary::findPutativePeaks and PEAK_LIBRARY_DEFAULT_SIZE everywhere else
 #define HOMER_PUTATIVE_HASH_SIZE 10000000u
 #define HOMER_DEFAULT_HASH_SIZE   1000000u
 
-// HOMER's chromosome comparison (chrcmp in SeqTag.cpp): names from its
-// built-in list ("chr1", "chrX", ...) come first in list order, all other
-// names follow in strcmp() order.
+// chrcmp (SeqTag.cpp) puts names from HOMER's built-in list first, in list
+// order, and the rest after them in strcmp() order.
 int homer_chrcmp(const char *c1, const char *c2);
 
-// Hashtable::hashfunc (Hashtable.cpp). Keys come out of Hashtable::keys()
-// ordered by (hash % table size, insertion order), which decides the input
-// order of several qsort() calls whose comparators can tie.
+// Hashtable::hashfunc. Hashtable::keys() returns keys by (hash % size,
+// insertion order), which sets the input order of several tied qsort() calls.
 unsigned int homer_hash(const char *str);
 
-// split() from SeqTag.cpp: replaces tabs, newlines and carriage returns by
-// NUL and records the start of every tab-separated column.
+// split() from SeqTag.cpp
 void homer_split(char *s, char **cols, int *ncols, int maxcols);
 
-// Equivalents of sscanf(s, "%d", out) and sscanf(s, "%f", out): on failure
-// the destination is left untouched, as HOMER relies on. Plain integers and
-// integer-valued floats take a fast path, anything else goes to sscanf.
+// sscanf(s, "%d"/"%f", out), leaving out untouched on failure as HOMER
+// relies on.
 void homer_scan_int(const char *s, int *out);
 void homer_scan_float(const char *s, float *out);
 
