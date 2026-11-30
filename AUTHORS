@@ -1,0 +1,10 @@
+Benjamin Jean-Marie Tremblay  <benjamin.tremblay@tsl.ac.uk>
+    Author of csrnatss (the C port).
+
+Christopher Benner  <cbenner@salk.edu>
+    Author of HOMER (http://homer.ucsd.edu/homer/), whose findcsRNATSS.pl and
+    findPeaks programs csrnatss reproduces. The algorithms, and much of the
+    logic in src/homerutil.c, src/tagdir.c and src/tsspeaks.c, are
+    translated from HOMER's C++ sources (findPeaks.cpp, SeqTag.cpp,
+    Hashtable.cpp and statistics.cpp), which are distributed under the GNU
+    General Public License version 3 or later.

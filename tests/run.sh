@@ -1,0 +1,179 @@
+#!/bin/bash
+# Compare `csrnatss findpeaks` with HOMER's `findPeaks -style tss` on real and
+# synthetic tag directories across a grid of parameters.
+#
+# Requires HOMER's findPeaks on the PATH (or FINDPEAKS=/path/to/findPeaks).
+# Data locations can be overridden with these environment variables:
+#
+#   CSRNATSS_TEST_UPDATED  directory of tag directories built by bam2td and
+#                          updated with `makeTagDirectory -update`
+#   CSRNATSS_TEST_BAM2TD   directory of tag directories built by bam2td alone;
+#                          if unset they are generated from CSRNATSS_TEST_BAMS
+#                          (<lib>.sort.bam files) with BAM2TD
+#   CSRNATSS_TEST_SYNTH    directory of small synthetic tag directories
+#
+# Edge-case directories are generated from the first set by
+# make_edge_dirs.sh.
+#   CSRNATSS_TEST_OUT      scratch directory for outputs (default tests/_out)
+#   CSRNATSS_TEST_JOBS     parallel jobs (default: number of CPUs)
+#   CSRNATSS_TEST_SETS     sets to run (default "updated bam2td synthetic edge")
+#   CSRNATSS_TEST_QUICK=1  only run the pipeline's parameters (-size 100 -L 2
+#                          -ntagThreshold 3)
+#
+# A set whose directory does not exist is skipped with a message. Exit status
+# is 1 if any comparison differs.
+set -uo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+CSRNATSS=${CSRNATSS:-"$SCRIPT_DIR/../csrnatss"}
+FINDPEAKS=${FINDPEAKS:-$(command -v findPeaks || true)}
+PIPELINE=${CSRNATSS_PIPELINE:-/Users/gok24jef/csRNAseq_pipeline}
+UPDATED=${CSRNATSS_TEST_UPDATED:-"$PIPELINE/results/tagdir"}
+BAMS=${CSRNATSS_TEST_BAMS:-"$PIPELINE/results/bam"}
+SYNTH=${CSRNATSS_TEST_SYNTH:-/private/tmp/claude-15893/-Users-gok24jef-csRNAseq-pipeline/66eda2f7-2a87-457d-ac70-3edeedf0a941/scratchpad/runs9/default/tagdir}
+OUT=${CSRNATSS_TEST_OUT:-"$SCRIPT_DIR/_out"}
+JOBS=${CSRNATSS_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
+if [ -z "${BAM2TD:-}" ]; then
+  if [ -x "$HOME/bam2td/bam2td" ]; then BAM2TD="$HOME/bam2td/bam2td"; else BAM2TD=$(command -v bam2td || true); fi
+fi
+SETS=${CSRNATSS_TEST_SETS:-"updated bam2td synthetic edge"}
+LIBS="DS_csrna1 DS_csrna2 DS_input1 DS_input2 hen2_csrna1 hen2_csrna2 hen2_input1 hen2_input2"
+
+if [ ! -x "$CSRNATSS" ]; then
+  echo "csrnatss binary not found at $CSRNATSS; run make first." >&2
+  exit 2
+fi
+if [ -z "$FINDPEAKS" ] || [ ! -x "$FINDPEAKS" ]; then
+  echo "HOMER's findPeaks was not found; put HOMER's bin/ on the PATH." >&2
+  exit 2
+fi
+
+mkdir -p "$OUT"
+JOBLIST="$OUT/jobs.txt"
+RESULTS="$OUT/results.txt"
+: > "$JOBLIST"
+: > "$RESULTS"
+
+# Tag directories built by bam2td without the HOMER update step.
+B2TD=${CSRNATSS_TEST_BAM2TD:-}
+case " $SETS " in *" bam2td "*) want_b2td=1 ;; *) want_b2td=0 ;; esac
+if [ -z "$B2TD" ] && [ $want_b2td = 1 ] && [ -d "$BAMS" ] && [ -n "$BAM2TD" ] && [ -x "$BAM2TD" ]; then
+  B2TD="$OUT/bam2td"
+  echo "Using $("$BAM2TD" --version) to build tag directories in $B2TD"
+  mkdir -p "$B2TD"
+  for lib in $LIBS; do
+    bam="$BAMS/$lib.sort.bam"
+    [ -f "$bam" ] || continue
+    if [ ! -f "$B2TD/$lib/tagInfo.txt" ]; then
+      echo "Building $lib with $BAM2TD"
+      "$BAM2TD" "$B2TD/$lib" "$bam" -genome tair10 >/dev/null 2>&1 || {
+        echo "bam2td failed for $lib" >&2; exit 2; }
+    fi
+  done
+fi
+
+# Parameter grid: the pipeline's settings and their neighbours.
+GRID=()
+for size in 100 150; do
+  for L in 2 4; do
+    for n in 3 5 15; do
+      GRID+=("-size $size -L $L -ntagThreshold $n")
+      GRID+=("-size $size -L $L -ntagThreshold $n -minDist 50")
+    done
+  done
+done
+# Options that findcsRNATSS.pl does not use but that the port supports.
+EXTRA=(
+  "-size 100 -L 0 -ntagThreshold 3"
+  "-size 100 -L 0 -LP 1 -ntagThreshold 3"
+  "-size 100 -L 2 -tagThreshold 2"
+  "-size 100 -L 2 -ntagThreshold 3 -minDist 300"
+  "-size 100 -L 2 -ntagThreshold 3 -localSize 4000 -LP 0.01"
+  "-size 75 -L 3 -ntagThreshold 7 -minDist 20"
+  "-size 101 -L 2 -ntagThreshold 3 -gsize 5e7 -norm 2e6"
+)
+if [ "${CSRNATSS_TEST_QUICK:-0}" = 1 ]; then
+  GRID=("-size 100 -L 2 -ntagThreshold 3")
+  EXTRA=()
+fi
+
+add_set() {  # add_set <label> <dir> <libs...>
+  local label=$1 dir=$2; shift 2
+  case " $SETS " in *" $label "*) ;; *) return ;; esac
+  if [ -z "$dir" ] || [ ! -d "$dir" ]; then
+    echo "Skipping $label: ${dir:-not set} not found"
+    return
+  fi
+  local td args
+  for td in "$@"; do
+    [ -f "$dir/$td/tagInfo.txt" ] || continue
+    for args in "${GRID[@]}" ${EXTRA[@]+"${EXTRA[@]}"}; do
+      printf '%s\t%s\t%s\n' "$label" "$dir/$td" "$args" >> "$JOBLIST"
+    done
+  done
+}
+
+# Generated edge cases (see make_edge_dirs.sh), derived from DS_csrna1.
+EDGE=""
+if [ -f "$UPDATED/DS_csrna1/tagInfo.txt" ]; then
+  EDGE="$OUT/edge"
+  bash "$SCRIPT_DIR/make_edge_dirs.sh" "$UPDATED/DS_csrna1" "$EDGE"
+fi
+
+add_set updated "$UPDATED" $LIBS
+add_set bam2td "$B2TD" $LIBS
+if [ -d "$SYNTH" ]; then
+  add_set synthetic "$SYNTH" $(cd "$SYNTH" && ls)
+else
+  add_set synthetic "$SYNTH"
+fi
+add_set edge "$EDGE" unsorted pairedend fractional chrnames longreads nogsize
+
+NJOBS=$(wc -l < "$JOBLIST" | tr -d ' ')
+echo "Running $NJOBS comparisons with $JOBS parallel jobs"
+
+export CSRNATSS FINDPEAKS OUT RESULTS
+run_one() {
+  local label td args id ref new
+  label=$(printf '%s' "$1" | cut -f1)
+  td=$(printf '%s' "$1" | cut -f2)
+  args=$(printf '%s' "$1" | cut -f3)
+  id="$label.$(basename "$td").$(printf '%s' "$args" | tr -c 'A-Za-z0-9.\n' '_')"
+  ref="$OUT/$id.homer.txt"
+  new="$OUT/$id.csrnatss.txt"
+  # shellcheck disable=SC2086
+  "$FINDPEAKS" "$td" -style tss $args > "$ref" 2> "$ref.log"
+  # shellcheck disable=SC2086
+  "$CSRNATSS" findpeaks "$td" -style tss $args > "$new" 2> "$new.log"
+  local rc=$?
+  # Only the "# cmd =" line may differ (it names the program).
+  if [ $rc -eq 0 ] && cmp -s <(grep -v '^# cmd = ' "$ref") <(grep -v '^# cmd = ' "$new"); then
+    printf 'PASS\t%s\t%s\t%s\t%s\n' "$label" "$(basename "$td")" "$args" \
+      "$(grep -vc '^#' "$new")" >> "$RESULTS"
+    rm -f "$ref" "$new" "$ref.log" "$new.log"
+  else
+    printf 'FAIL\t%s\t%s\t%s\t%s\n' "$label" "$(basename "$td")" "$args" \
+      "$id" >> "$RESULTS"
+  fi
+}
+export -f run_one
+
+tr '\n' '\0' < "$JOBLIST" | xargs -0 -P "$JOBS" -I{} bash -c 'run_one "$1"' _ {}
+
+npass=$(grep -c '^PASS' "$RESULTS" || true)
+nfail=$(grep -c '^FAIL' "$RESULTS" || true)
+echo
+echo "Per set (comparisons passed / run):"
+for label in updated bam2td synthetic edge; do
+  t=$(awk -F'\t' -v l="$label" '$2==l' "$RESULTS" | wc -l | tr -d ' ')
+  p=$(awk -F'\t' -v l="$label" '$1=="PASS" && $2==l' "$RESULTS" | wc -l | tr -d ' ')
+  [ "$t" -gt 0 ] && echo "  $label: $p / $t"
+done
+echo
+echo "$npass passed, $nfail failed (details in $RESULTS)"
+if [ "$nfail" -gt 0 ]; then
+  echo "Failures (outputs kept in $OUT):"
+  grep '^FAIL' "$RESULTS" | cut -f2-5
+  exit 1
+fi
+exit 0

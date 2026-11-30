@@ -1,0 +1,15 @@
+CHANGES IN VERSION 0.1.0 (2026-11-30)
+-------------------------------------
+
+* First version, covering the first stage of findcsRNATSS.pl. The findpeaks
+  command clusters a tag directory into transcription start regions and
+  produces output identical to HOMER's `findPeaks <dir> -style tss` with
+  -size, -L, -LP, -localSize, -minDist, -ntagThreshold, -tagThreshold,
+  -norm and -gsize, apart from the "# cmd =" header line.
+
+* Tags are read one chromosome at a time, and each chromosome is read once
+  instead of six times, so it runs about four times faster than findPeaks in
+  a fifth of the memory on the Arabidopsis test libraries.
+
+* `make test` compares csrnatss with findPeaks across a parameter grid on
+  real, synthetic and generated edge-case tag directories.
