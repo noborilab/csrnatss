@@ -43,7 +43,7 @@ static void usage_main(FILE *fp) {
     "Usage: csrnatss <command> [options]\n"
     "\n"
     "Commands:\n"
-    "  call        call TSS clusters like findcsRNATSS.pl (without annotation)\n"
+    "  call        call TSS clusters like findcsRNATSS.pl\n"
     "  findpeaks   cluster tags into TSS regions, like `findPeaks -style tss`\n"
     "\n"
     "Run `csrnatss <command> -h` for the options of a command.\n"
