@@ -53,13 +53,15 @@ src/%.o: src/%.c $(headers)
 csrnatss: $(objects)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(objects) -o $@ $(LDLIBS)
 
-# run_default.sh tests default mode and needs no HOMER. run.sh compares
+# run_default.sh tests default mode and needs no HOMER. run_shape.sh compares
+# `shape` with a csRNA-seq pipeline project's thick BEDs if one is set. run.sh compares
 # `findpeaks -homerCompat` with HOMER's findPeaks and run_call.sh
 # `call -homerCompat` with findcsRNATSS.pl; both need HOMER on the PATH.
 test: csrnatss
 	bash $(TESTDIR)/run_default.sh
 	bash $(TESTDIR)/run.sh
 	bash $(TESTDIR)/run_call.sh
+	bash $(TESTDIR)/run_shape.sh
 
 test-default: csrnatss
 	bash $(TESTDIR)/run_default.sh

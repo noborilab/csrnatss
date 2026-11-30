@@ -7,14 +7,15 @@ set -euo pipefail
 out=$1
 mkdir -p "$out"
 
-# mktd <dir> <total>: tag directory from "pos strand count" lines on stdin,
+# mktd <dir> <total>: tag directory from "pos strand count [length]" lines on stdin
+# (length 30 and the count printed with one decimal unless a length is given),
 # plus one read at 19500 because HOMER takes the chromosome's length from
 # its last read.
 mktd() {
   local d=$1 total=$2
   mkdir -p "$d"
   { cat; echo "19500 + 1"; } |
-    awk 'BEGIN{OFS="\t"} {print "", "c1", $1, ($2 == "-" ? 1 : 0), sprintf("%.1f", $3), 30}' |
+    awk 'BEGIN{OFS="\t"} {print "", "c1", $1, ($2 == "-" ? 1 : 0), (NF > 3 ? $3 : sprintf("%.1f", $3)), (NF > 3 ? $4 : 30)}' |
     sort -t $'\t' -k3,3n -k4,4n > "$d/c1.tags.tsv"
   local n
   n=$(wc -l < "$d/c1.tags.tsv" | tr -d ' ')
@@ -75,6 +76,28 @@ mkdir -p "$out/rnaopts"
 printf '5000 + 10\n10000 + 10\n' | mktd "$out/rnaopts/cs" 1000000
 printf '5000 + 1\n10000 + 1\n' | mktd "$out/rnaopts/in" 1000000
 printf '4950 + 20\n9950 - 20\n' | mktd "$out/rnaopts/rna" 1000000
+
+# shape: regions for the shape metrics and read features, worked out by
+# hand in run_default.sh. A + region (990-1015) with tied maxima at 1000 and
+# 1003 and a read below -minScore at 1010; a - region (4985-5005) with tied
+# maxima at 4990 and 5000; an empty region; one with two small counts, the
+# second of which a bigWig drops (0.05 is not above 0.05).
+# Lengths 20-30 and two lengths at 1000 test the length and fragment
+# features. cs2 holds a second library for the cross-library maxima. The
+# genome is all A but for the bases around the reads.
+mkdir -p "$out/shape"
+printf '995 + 2 20\n1000 + 5 22\n1000 + 1 30\n1003 + 6 22\n1010 + 0.4 25\n4990 - 8 21\n5000 - 8 23\n9005 + 0.25 22\n9007 + 0.05 22\n' |
+  mktd "$out/shape/cs" 1000000
+printf '1003 + 10 22\n4990 - 1 21\n' | mktd "$out/shape/cs2" 1000000
+printf '1000 + 1\n' | mktd "$out/shape/in" 1000000
+printf 'c1\t989\t1015\tR1\t0\t+\nc1\t4984\t5005\tR2\t0\t-\nc1\t7999\t8100\tR3\t0\t+\nc1\t8999\t9010\tR4\t0\t+\n' \
+  > "$out/shape/regions.bed"
+awk 'BEGIN{
+  b[994] = "G"; b[995] = "A"; b[999] = "C"; b[1000] = "G"; b[1002] = "T"; b[1003] = "A";
+  b[1010] = "C"; b[4990] = "C"; b[4991] = "A"; b[5000] = "T"; b[5001] = "G";
+  print ">c1"; s = ""
+  for (i = 1; i <= 20000; i++) { s = s (i in b ? b[i] : "A"); if (i % 60 == 0) { print s; s = "" } }
+  if (s != "") print s }' > "$out/shape/genome.fa"
 
 # sequence: valid clusters at 500 and 10000 for the frequency file.
 mkdir -p "$out/sequence"

@@ -170,6 +170,76 @@ check "rnaopts: -rnaseqStrand both counts both" \
   test "$(col "$F/rnaopts/both/out.alltss.txt" 10000 10)" = 200.00
 
 echo
+echo "Shape metrics and read features (worked out by hand):"
+SH="$F/shape"
+(cd "$SH" && "$CSRNATSS" shape cs cs2 -regions regions.bed -genome genome.fa \
+  -thick q1_q9,q5,max,median -o t > /dev/null 2>&1 &&
+  "$CSRNATSS" shape cs -regions regions.bed -scale 0.5 -o s > /dev/null 2>&1)
+shp() {  # shp <file> <region> <sample> <column>: one value of shape.txt
+  awk -F'\t' -v r="$2" -v s="$3" -v c="$4" '/^#/ {next}
+    $1 == "chr" {for (i = 1; i <= NF; i++) col[$i] = i; next}
+    $4 == r && $6 == s {print $col[c]}' "$1"
+}
+expect() {  # expect <description> <file> <region> <sample> <column=value>...
+  local what=$1 f=$2 r=$3 smp=$4 ok=1 kv; shift 4
+  for kv in "$@"; do
+    [ "$(shp "$f" "$r" "$smp" "${kv%%=*}")" = "${kv#*=}" ] || ok=0
+  done
+  check "$what" test $ok = 1
+}
+T="$SH/t.shape.txt"
+expect "shape: the first of two tied maxima, and minScore" "$T" R1 cs maxPos=1000 maxScore=6 \
+  shannon=1.00424247305408 simpson=0.612244897959184
+expect "shape: percentiles use every score" "$T" R1 cs pct1e-99=995 pct0.1=995 pct0.2=1000 \
+  pct0.5=1000 pct0.8=1003 pct0.9=1003 pct1=1010
+expect "shape: on the - strand ties still go to the lowest coordinate" "$T" R2 cs maxPos=4990 \
+  shannon=0.693147180559945 simpson=0.5 pct0.5=4990 pct0.8=5000
+expect "shape: a single position has entropy 0" "$T" R2 cs2 shannon=0 simpson=0 pct1=4990
+expect "shape: no reads gives NA" "$T" R3 cs maxPos=NA shannon=NA pct0.5=NA reads=0 \
+  topPositionFrac=NA medianLength=NA
+expect "shape: only scores below minScore give NA entropy" "$T" R4 cs maxPos=9005 shannon=NA \
+  simpson=NA pct1=9007
+expect "shape: -scale counts as the bigWig holds them" "$SH/s.shape.txt" R1 cs maxScore=3 \
+  shannon=1.00424247305408 pct1=1010
+expect "shape: the bigWig drops a two-decimal 0.05" "$SH/s.shape.txt" R4 cs maxScore=0.125 pct1=9005
+expect "features: initiator and YR fractions (+ strand)" "$T" R1 cs initiatorM1=C initiatorP1=G \
+  YRFrac=0.833333332988399 purineP1Frac=0.972222221819799
+expect "features: initiator on the - strand" "$T" R2 cs initiatorM1=T initiatorP1=G YRFrac=1 purineP1Frac=1
+expect "features: concentration" "$T" R1 cs positions=4 topPositionFrac=0.4166666664942
+expect "features: read lengths" "$T" R1 cs medianLength=22 topLengthFrac=0.763888888572699 \
+  top2LengthFrac=0.902777777404099 sRNAFrac=0.763888888572699
+expect "features: an even split averages the two middle lengths" "$T" R2 cs medianLength=22 \
+  topLengthFrac=0.5 sRNAFrac=1
+expect "features: duplication" "$T" R1 cs fragmentsPerRead=0.3472222220785 singletonFragmentFrac=0.2
+expect "features: NA without a genome" "$SH/s.shape.txt" R1 cs initiatorM1=NA YRFrac=NA
+check "thick BEDs: q1_q9 spans the reads, thick from the 0.1 to the 0.9 percentile" \
+  cmp -s "$SH/t.cs.thick_q1_q9.bed" <(printf 'c1\t994\t1010\tR1\t0\t+\t994\t1003\nc1\t4989\t5000\tR2\t0\t-\t4989\t5000\nc1\t9004\t9007\tR4\t0\t+\t9004\t9007\n')
+check "thick BEDs: max takes the library with the highest maxScore" \
+  cmp -s "$SH/t.thick_max.bed" <(printf 'c1\t989\t1015\tR1\t0\t+\t1002\t1003\nc1\t4984\t5005\tR2\t0\t-\t4989\t4990\nc1\t8999\t9010\tR4\t0\t+\t9004\t9005\n')
+check "thick BEDs: the median of 1000 and 1003 rounds half to even" \
+  cmp -s "$SH/t.thick_median.size1.bed" <(printf 'c1\t1001\t1002\tR1\t0\t+\t1001\t1002\nc1\t4989\t4990\tR2\t0\t-\t4989\t4990\nc1\t9004\t9005\tR4\t0\t+\t9004\t9005\n')
+# call's shape.txt agrees with the shape command on the same clusters, and
+# leaves every other file as it was.
+call_case shape default -genome "$SH/genome.fa" -L 0
+call_case shape noshape -genome "$SH/genome.fa" -L 0 -noShape
+check "call: shape.txt is the only addition" bash -c "cd '$SH' && [ -f default/out.shape.txt ] && [ ! -f noshape/out.shape.txt ] &&
+  for f in \$(cd noshape && ls out.*); do
+    if [ \$f = out.stats.txt ]; then cmp -s <(grep -v '^cmd = \|^Random' default/\$f) <(grep -v '^cmd = \|^Random' noshape/\$f) || exit 1
+    else cmp -s default/\$f noshape/\$f || exit 1; fi
+  done"
+awk -F'\t' 'NR > 1 {split($1, a, "[:,-]"); print $2 "\t" $3 - 1 "\t" $4 "\t" $1 "\t0\t" $5}' \
+  "$SH/default/out.alltss.txt" > "$SH/clusters.bed"
+(cd "$SH" && "$CSRNATSS" shape cs -regions clusters.bed -genome genome.fa -o c > /dev/null 2>&1)
+check "call: shape.txt matches the shape command on its clusters" \
+  test -s "$SH/c.shape.txt" -a "$(grep -vc '^#' "$SH/c.shape.txt")" -gt 2 -a \
+  "$(cmp -s <(grep -v '^#' "$SH/default/out.shape.txt" | tail -n +2 | cut -f2-25 | sort) \
+         <(grep -v '^#' "$SH/c.shape.txt" | tail -n +2 | cut -f7-30 | sort) && echo same)" = same
+call_case shape compat -genome "$SH/genome.fa" -L 0 -homerCompat
+call_case shape compat.shape -genome "$SH/genome.fa" -L 0 -homerCompat -shape
+check "call: -homerCompat writes shape.txt only with -shape" \
+  bash -c "[ ! -f '$SH/compat/out.shape.txt' ] && [ -f '$SH/compat.shape/out.shape.txt' ]"
+
+echo
 echo "Determinism and independence of input order:"
 SYN="$DATA/tagdir"
 P0="-size 100 -ntagThreshold 3 -pseudoCount 1.0 -defaultLog2Fold 1 -L 2 -includeSingleExons"
@@ -286,8 +356,17 @@ threads_call multi "$M/multi_cs" "$M/multi_in" "$M/multi_genome.fa" -gtf "$M/mul
 threads_call multi.nogtf "$M/multi_cs" "$M/multi_in" "$M/multi_genome.fa"
 threads_call multi.noinput "$M/multi_cs" - none -gtf "$M/multi_genes.gtf"
 threads_call multi.rna "$M/multi_cs" "$M/multi_in" "$M/multi_genome.fa" -gtf "$M/multi_genes.gtf" \
-  -rna "$M/multi_rna"
+  -rna "$M/multi_rna" -shape
 threads_call multi.rnastrand "$M/multi_cs" - none -rna "$M/multi_rna" -rnaseqStrand both
+awk -F'\t' 'NR > 1 {print $2 "\t" $3 - 1 "\t" $4 "\t" $1 "\t0\t" $5}' \
+  "$OUT/threads/multi.default.1/out.alltss.txt" > "$OUT/threads/multi.bed"
+for c in 1 2 4 8; do
+  (cd "$OUT/threads" && "$CSRNATSS" shape "$M/multi_cs" "$M/multi_in" -regions multi.bed \
+    -genome "$M/multi_genome.fa" -scale 0.5,2 -thick q1_q9,q5,max,median -cpu $c -o shape$c \
+    > /dev/null 2>&1)
+done
+check "shape on multi" bash -c "cd '$OUT/threads' && [ -s shape1.shape.txt ] && for c in 2 4 8; do
+  for f in shape1.*; do cmp -s \$f shape\$c\${f#shape1} || exit 1; done; done"
 check "the multi-chromosome case has clusters on four chromosomes" \
   test "$(tail -n +2 "$OUT/threads/multi.default.1/out.alltss.txt" | cut -f2 | sort -u | wc -l | tr -d ' ')" = 4
 for d in "$M/multi_cs" "$M/multi_in" "$OUT"/edge/chrnames "$OUT"/edge/fractional; do
