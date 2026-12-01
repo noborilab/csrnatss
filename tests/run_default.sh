@@ -266,6 +266,15 @@ check "filters: -minYRFrac removes the clusters without an initiator" \
   test "$(statuses "$FI/yr")" = "FP-YRFrac valid valid FP-YRFrac "
 check "filters: -minMedianLength removes the 22-nt cluster" \
   test "$(statuses "$FI/len")" = "valid valid FP-readLength valid "
+call_case filters tier -genome "$FI/genome.fa" -L 0 -relaxMinDist 50 -minMedianLength 24
+call_case filters corelen -genome "$FI/genome.fa" -L 0 -relaxMinDist 50 -minMedianLength 24 -coreMinMedianLength 24
+call_case filters corelen.notier -genome "$FI/genome.fa" -L 0 -coreMinMedianLength 24
+check "filters: -minMedianLength leaves the core tier alone" \
+  test "$(col "$FI/tier/out.alltss.txt" 11000 26) $(col "$FI/tier/out.alltss.txt" 11000 33)" = "valid core"
+check "filters: -coreMinMedianLength filters the core tier" \
+  test "$(col "$FI/corelen/out.alltss.txt" 11000 26) $(col "$FI/corelen/out.alltss.txt" 11000 33)" = "FP-readLength core"
+check "filters: -coreMinMedianLength needs tiered calling" \
+  grep -q "needs tiered calling" "$FI/corelen.notier/err.txt"
 check "filters: refused with -homerCompat" grep -q "not available with -homerCompat" "$FI/compat/err.txt"
 check "filters: -minYRFrac needs a genome" grep -q "needs the genome sequence" "$FI/nogenome/err.txt"
 

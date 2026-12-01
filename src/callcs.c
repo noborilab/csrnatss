@@ -62,6 +62,7 @@ typedef struct {
   // Default mode only: findPeaks' local filter, the relaxed tier and the
   // read filters
   const char *lp, *localsize, *rL, *rLP, *rntag, *rmindist, *min_yr, *min_len;
+  const char *core_min_len;
   const char *newopt;   // the first of these options given
   int fisher, include_single, metagene, homer_compat, nofilter, shape, noshape;
   int spikes, preset;   // preset: 1 = -sensitive, 2 = -exploratory
@@ -127,6 +128,7 @@ static void usage_call(FILE *fp) {
     "  -minMedianLength <#>    read filter: median read length above this\n"
     "                          (the read filters apply to every cluster without\n"
     "                          a relaxed tier)\n"
+    "  -coreMinMedianLength <#> the same for clusters in the core tier\n"
     "  -filterSpikes           remove clusters with at least 10 reads, 90%% of\n"
     "                          them at one position and YRFrac below 0.5\n"
     "  -sensitive              -relaxL 0 -relaxMinDist 50 -minYRFrac 0.5\n"
@@ -485,8 +487,10 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     else if (strcmp(a, "-relaxMinDist") == 0) dst = &o.rmindist;
     else if (strcmp(a, "-minYRFrac") == 0) dst = &o.min_yr;
     else if (strcmp(a, "-minMedianLength") == 0) dst = &o.min_len;
+    else if (strcmp(a, "-coreMinMedianLength") == 0) dst = &o.core_min_len;
     if (dst == &o.lp || dst == &o.localsize || dst == &o.rL || dst == &o.rLP ||
-        dst == &o.rntag || dst == &o.rmindist || dst == &o.min_yr || dst == &o.min_len) {
+        dst == &o.rntag || dst == &o.rmindist || dst == &o.min_yr || dst == &o.min_len ||
+        dst == &o.core_min_len) {
       if (o.newopt == NULL) o.newopt = a;
     }
     if (dst != NULL) {
@@ -541,9 +545,14 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     if (o.min_len == NULL) o.min_len = "24";
   }
   int tiered = o.rL || o.rLP || o.rntag || o.rmindist;
-  int filters = o.min_yr || o.min_len || o.spikes;
+  if (o.core_min_len && !tiered) {
+    quit("-coreMinMedianLength needs tiered calling (-sensitive, -relaxL, ...); "
+        "without it use -minMedianLength");
+  }
+  int filters = o.min_yr || o.min_len || o.core_min_len || o.spikes;
   double min_yr = o.min_yr ? perl_num(o.min_yr) : 0;
   double min_len = o.min_len ? perl_num(o.min_len) : 0;
+  double core_min_len = o.core_min_len ? perl_num(o.core_min_len) : 0;
   if (o.gtf != NULL) {
     struct stat gst;
     if (stat(o.gtf, &gst) != 0 || !S_ISREG(gst.st_mode)) {
@@ -936,7 +945,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     for (int i = 0; i < n; i++) nin_core += in_core[i];
     free(cv);
   }
-  int nfilt_yr = 0, nfilt_len = 0, nfilt_spike = 0, nvalid = 0;
+  int nfilt_yr = 0, nfilt_len = 0, nfilt_core_len = 0, nfilt_spike = 0, nvalid = 0;
   for (int i = 0; i < n; i++) {
     row_t *r = &rows[i];
     int good = 1;
@@ -964,8 +973,11 @@ int cmd_call(int argc, char **argv, const char *cmd) {
         good = 0;
         strcat(r->status, "-YRFrac");
       }
-      if (test && o.min_len && !isnan(sr->med_len) && !(sr->med_len > min_len)) {
-        nfilt_len += good;
+      const char *len_opt = test ? o.min_len : o.core_min_len;
+      double len_cut = test ? min_len : core_min_len;
+      if (len_opt && !isnan(sr->med_len) && !(sr->med_len > len_cut)) {
+        if (test) nfilt_len += good;
+        else nfilt_core_len += good;
         good = 0;
         strcat(r->status, "-readLength");
       }
@@ -1147,6 +1159,10 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     fprintf(fs, "\n");
     if (o.min_yr) fprintf(fs, "\tremoved by YRFrac\t%d\n", nfilt_yr);
     if (o.min_len) fprintf(fs, "\tremoved by read length\t%d\n", nfilt_len);
+    if (o.core_min_len) {
+      fprintf(fs, "Read filter (core tier): medianLength > %s\n"
+          "\tremoved by read length\t%d\n", o.core_min_len, nfilt_core_len);
+    }
     if (o.spikes) {
       fprintf(fs, "Spike filter (all clusters): %d reads or more, %g at one position, "
           "YRFrac < %g\n\tremoved as spikes\t%d\n", SPIKE_READS, SPIKE_FRAC, SPIKE_YR,

@@ -148,7 +148,11 @@ and add to a cluster's status, like `-overInput`, the name of each one it fails:
   them at one position and YRFrac below 0.5. Needs a genome.
 
 The first two apply to the relaxed tier in tiered calling and to every cluster
-otherwise; `-filterSpikes` always applies to every cluster. A feature that is NA
+otherwise; `-filterSpikes` always applies to every cluster.
+`-coreMinMedianLength <x>` adds a read-length floor for the core tier (about 44
+core-tier calls per shoot library at 24, mostly away from annotated TSSs). In
+tiered calling the spike filter in effect acts on the core tier alone, because a
+relaxed-tier spike already fails `-minYRFrac 0.5`. A feature that is NA
 (no genome for the initiator, no read lengths in the tag directory) passes.
 
 `-sensitive` stands for `-relaxL 0 -relaxMinDist 50 -minYRFrac 0.5

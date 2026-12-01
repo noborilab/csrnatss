@@ -8,7 +8,8 @@ CHANGES IN VERSION 0.8.0 (2026-12-01)
   the rest.
 
 * Read filters: -minYRFrac and -minMedianLength (on the relaxed tier, or on
-  every cluster without one) and -filterSpikes (on every cluster), recorded in
+  every cluster without one), -coreMinMedianLength (on the core tier) and
+  -filterSpikes (on every cluster), recorded in
   the TSS status. -sensitive and -exploratory set the combinations chosen in
   a sensitivity study on six Arabidopsis shoot libraries.
 
