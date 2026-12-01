@@ -183,13 +183,14 @@ filters and their defaults:
   a YR initiator 98% of the time and looked like sharp initiation, but the few
   without one (about 11 per library) were 3% at annotated TSSs and 2%
   RNA-supported.
-- Relative to the core settings, the sensitive tier with `-L 0` found about 36%
-  more reproducible TSS loci (beyond chance) and 8,300 new loci per library more
-  than 500 bp from a core call, 68% of them reproduced in the other replicate,
-  with 4.7% in exon interiors against 3.3% of core loci. Adding
-  `-sensitiveNtagThreshold 1` nearly doubled the reproducible loci, but only
-  about 60% of its new loci reproduced, so it suits decay mutants and
-  cross-replicate consensus sets better than reference sets.
+- Against a plain run (both with `-minDist 50` and the core filters), `-sensitive`
+  found 16 to 24% more reproducible TSS loci (beyond chance; 21% on average) and
+  about 8,000 new loci per library more than 500 bp from a plain-run call, 68% of
+  them reproduced in the other replicate; its clusters were 4.7 to 7.2% in exon
+  interiors against 2.8 to 3.4% of core clusters. With
+  `-sensitiveNtagThreshold 1` as well, only about 60% of the new loci reproduced,
+  so that suits decay mutants and cross-replicate consensus sets better than
+  reference sets.
 
 `-L 0` turns findPeaks' local filter off entirely, the Poisson test (`-LP`)
 included, while a positive `-L` up to 1e-6 skips the fold test and keeps the
