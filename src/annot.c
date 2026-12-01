@@ -1485,7 +1485,9 @@ void annot_run(const annot_opts_t *o, const tss_result_t *res,
     adjopts_t am = adj_given();
     am.move = -150;
     am.flip = 1;
-    adjust(&clusters, &fm, &am);
+    regv_t thresh_clusters = clusters;
+    if (o->nthresh > 0 && o->nthresh < thresh_clusters.n) thresh_clusters.n = o->nthresh;
+    adjust(&thresh_clusters, &fm, &am);
     debug_dump("tpc", &tpc);
     debug_dump("fpc", &fpc);
     debug_dump("fm", &fm);

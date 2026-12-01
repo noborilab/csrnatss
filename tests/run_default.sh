@@ -297,6 +297,8 @@ for m in core sensitive both; do
     FNR == 1 { f++; next }
     { k = f ":" $1; c[k] = $2; s[k] = $3; e[k] = $4; d[k] = $5 }
     f == 1 { core[$1] = 1; if ($26 == "valid") vc[k] = 1; next }
+    # A cluster both tiers found is core, or with -tierOverlap sensitive sensitive
+    ($1 in core) && mode == "sensitive" { delete vc["1:" $1]; if ($26 == "valid") vs[k] = 1; next }
     !($1 in core) && $26 == "valid" { vs[k] = 1 }
     END {
       for (a in vc) { keep = 1; if (mode == "sensitive") for (b in vs) if (over(a, b)) keep = 0
@@ -306,8 +308,7 @@ for m in core sensitive both; do
     }' "$TI/core.alltss.txt" "$TI/sens.alltss.txt" | sort > "$TI/expected.$m.txt"
   awk -F'\t' 'NR > 1 && $26 == "valid" {print $1 "\t" $33}' "$TI/tier.$m.alltss.txt" | sort > "$TI/got.$m.txt"
   check "tiers: valid clusters with -tierOverlap $m as worked out from two runs" \
-    bash -c "grep -q 'core$' '$TI/got.$m.txt' && grep -q 'sensitive$' '$TI/got.$m.txt' &&
-      cmp -s '$TI/expected.$m.txt' '$TI/got.$m.txt'"
+    bash -c "grep -q 'sensitive$' '$TI/got.$m.txt' && cmp -s '$TI/expected.$m.txt' '$TI/got.$m.txt'"
 done
 for m in core sensitive both; do
   call_case tiers "$m" -genome none -L 2 -sensitive -sensitiveMinYRFrac none -tierOverlap "$m"
@@ -318,10 +319,29 @@ tiers() {  # tiers <dir>: status and tier of the clusters at 5000 and 5070
 }
 check "tiers: -tierOverlap core drops the overlapping sensitive cluster" \
   test "$(tiers "$F/tiers/core")" = "valid core overlapsCore sensitive"
-check "tiers: -tierOverlap sensitive drops the overlapping core cluster" \
-  test "$(tiers "$F/tiers/sensitive")" = "overlapsSensitive core valid sensitive"
+check "tiers: -tierOverlap sensitive takes the cluster both tiers found as sensitive" \
+  test "$(tiers "$F/tiers/sensitive")" = "valid sensitive valid sensitive"
 check "tiers: -tierOverlap both keeps both" \
   test "$(tiers "$F/tiers/both")" = "valid core valid sensitive"
+check "tiers: -sensitive keeps the thresholds and core calls of a plain run" \
+  bash -c "cmp -s <(grep -E 'log2 fold vs|Total (TP|FP)' '$TI/core.stats.txt') \
+                  <(grep -E 'log2 fold vs|Total (TP|FP)' '$TI/tier.core.stats.txt') &&
+    cmp -s <(tail -n +2 '$TI/core.alltss.txt' | cut -f1,26 | sort) \
+           <(awk -F'\t' 'NR > 1 && \$33 == \"core\"' '$TI/tier.core.alltss.txt' | cut -f1,26 | sort)"
+refused() {  # refused <message> <args...>: call on the synthetic data stops with message
+  local msg=$1; shift
+  # shellcheck disable=SC2086
+  local out
+  out=$("$CSRNATSS" call "$DATA/tagdir/condA_csrna1" -i "$DATA/tagdir/condA_input1" -o "$TI/refused" $PT "$@" \
+    2>&1 >/dev/null)
+  grep -q -- "$msg" <<< "$out"
+}
+check "options: -sensitiveLP is refused while the sensitive tier uses -L 0" \
+  refused "sensitiveLP has no effect" -sensitive -sensitiveLP 1e-3
+check "options: -LP is refused with -L 0" refused "LP has no effect" -L 0 -LP 1e-3
+check "options: -minDist below 1 is refused" refused "minDist must be a whole number" -minDist 0
+check "options: a filter value that is not a number is refused" \
+  refused "coreMinMedianLength must be a number" -coreMinMedianLength 24nt
 check "tiers: every core cluster and each other sensitive one is reported once" \
   test "$(tail -n +2 "$TI/tier.both.alltss.txt" | cut -f1 | sort | uniq -d | wc -l | tr -d ' ') $(($(wc -l < "$TI/tier.both.alltss.txt") - 1))" = \
        "0 $(cat "$TI/core.alltss.txt" "$TI/sens.alltss.txt" | grep -v '^#' | cut -f1 | sort -u | wc -l | tr -d ' ')"

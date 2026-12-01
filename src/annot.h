@@ -47,6 +47,10 @@ typedef struct annot_opts_s {
   double pc;                  // -pseudoCount
   const char *prefix;         // for <prefix>.inputDistribution.txt
   int gz;                     // -z: gzip it
+  // With a sensitive tier, the clusters before this index (the core ones) are the
+  // only ones whose antisense windows take exons out of the false-positive set, so
+  // that the thresholds are those of a run without the tier; 0 means all.
+  int nthresh;
 } annot_opts_t;
 
 // Annotation columns, one row per cluster
