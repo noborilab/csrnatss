@@ -59,13 +59,13 @@ typedef struct {
   const char *pseudo, *deflog2, *antisense, *sense, *rnaregion;
   const char *dist, *stable, *bi, *maxinput, *maxrna, *mindistdiff;
   const char *rnastrand, *shape_min, *shape_pcts, *srna_sizes;
-  // Default mode only: findPeaks' local filter, the relaxed tier and the
-  // read filters
-  const char *lp, *localsize, *rL, *rLP, *rntag, *rmindist, *min_yr, *min_len;
-  const char *core_min_len;
+  // Default mode only: findPeaks' local filter, the sensitive tier and the
+  // read filters of each tier ([0] core, [1] sensitive)
+  const char *lp, *localsize, *sL, *sLP, *sntag, *smindist, *overlap;
+  const char *yr[2], *len[2], *spikes[2];
   const char *newopt;   // the first of these options given
   int fisher, include_single, metagene, homer_compat, nofilter, shape, noshape;
-  int spikes, preset;   // preset: 1 = -sensitive, 2 = -exploratory
+  int sensitive;
 } call_opts_t;
 
 static void usage_call(FILE *fp) {
@@ -92,7 +92,8 @@ static void usage_call(FILE *fp) {
     "  -size <#>               TSS cluster size for findPeaks (default 150)\n"
     "  -ntagThreshold <#>      minimum normalized tags per cluster (default 7)\n"
     "  -L <#>                  local fold enrichment for findPeaks (default 2)\n"
-    "  -minDist <#>            minimum distance between clusters\n"
+    "  -minDist <#>            minimum distance between clusters (50, or with\n"
+    "                          -homerCompat twice -size)\n"
     "  -pseudoCount <#>        pseudo count for log2 ratios (default 1)\n"
     "  -defaultLog2Fold <#>    log2 fold required when none is learned (1)\n"
     "  -antisenseRegion <#,#>  region for antisense signal (default -500,100)\n"
@@ -119,22 +120,24 @@ static void usage_call(FILE *fp) {
     "Options of the default mode only (not with -homerCompat):\n"
     "  -LP <#>                 Poisson p-value over the local region (1e-4)\n"
     "  -localSize <#>          size of the local region (10000)\n"
-    "  -relaxL, -relaxLP, -relaxNtagThreshold, -relaxMinDist <#>\n"
-    "                          tiered calling: clusters are found with these\n"
-    "                          settings (the others as above), and those that\n"
-    "                          do not overlap a valid cluster found with the\n"
-    "                          core settings must pass the read filters\n"
-    "  -minYRFrac <#>          read filter: YRFrac above this (needs a genome)\n"
-    "  -minMedianLength <#>    read filter: median read length above this\n"
-    "                          (the read filters apply to every cluster without\n"
-    "                          a relaxed tier)\n"
-    "  -coreMinMedianLength <#> the same for clusters in the core tier\n"
-    "  -filterSpikes           remove clusters with at least 10 reads, 90%% of\n"
-    "                          them at one position and YRFrac below 0.5\n"
-    "  -sensitive              -relaxL 0 -relaxMinDist 50 -minYRFrac 0.5\n"
-    "                          -minMedianLength 24 (each can be overridden)\n"
-    "  -exploratory            -sensitive and -relaxNtagThreshold 1\n"
-    "  A tier column is added to tss.txt and alltss.txt in tiered calling.\n"
+    "  -sensitive              also report sensitive TSS clusters, found with\n"
+    "                          -L 0; a Tier column says core or sensitive\n"
+    "  -sensitiveL, -sensitiveLP, -sensitiveNtagThreshold, -sensitiveMinDist <#>\n"
+    "                          settings of the sensitive clustering (otherwise\n"
+    "                          those of the core one, with -L 0)\n"
+    "  -tierOverlap <core|sensitive|both>\n"
+    "                          which to keep of a valid core and a valid\n"
+    "                          sensitive cluster that overlap (core)\n"
+    "Read filters of core and of sensitive clusters, \"none\" to turn one off\n"
+    "(without -sensitive every cluster is core):\n"
+    "  -coreMinYRFrac, -sensitiveMinYRFrac <#>\n"
+    "                          YRFrac above this (none; 0.5), needs a genome\n"
+    "  -coreMinMedianLength, -sensitiveMinMedianLength <#>\n"
+    "                          median read length above this (24; 24)\n"
+    "  -coreFilterSpikes, -sensitiveFilterSpikes <yes|no>\n"
+    "                          remove clusters with at least 10 reads, 90%% of\n"
+    "                          them at one position and YRFrac below 0.5, if\n"
+    "                          there is a genome (yes; yes)\n"
     "\n"
     "Not supported yet: -metagene with -gtf, HOMER genome names and FASTA\n"
     "directories.\n");
@@ -273,7 +276,7 @@ static void shape_hook(void *ctx, const int *peaks, int m, const chrtags_t *ct) 
   }
 }
 
-// Tiered calling ---------------------------------------------------------------
+// Sensitive tier ---------------------------------------------------------------
 
 typedef struct {
   int chr, strand, start, end;
@@ -286,8 +289,8 @@ static int cmp_ival(const void *a, const void *b) {
   return (x->start > y->start) - (x->start < y->start);
 }
 
-// For each cluster of res, 1 if it overlaps, on its strand, one of the core
-// clusters listed in which.
+// For each cluster of res, 1 if it overlaps, on its strand, one of the
+// clusters of core listed in which.
 static char *tier_overlaps(const tss_result_t *res, const tss_result_t *core,
     const int *which, int m) {
   ival_t *v = xmalloc(sizeof(ival_t) * (m ? m : 1));
@@ -319,6 +322,42 @@ static char *tier_overlaps(const tss_result_t *res, const tss_result_t *core,
   free(v);
   free(maxend);
   return out;
+}
+
+static int cmp_ival_full(const void *a, const void *b) {
+  int c = cmp_ival(a, b);
+  if (c) return c;
+  const ival_t *x = a, *y = b;
+  return (x->end > y->end) - (x->end < y->end);
+}
+
+// Appends the sensitive clusters to the core ones, leaving out those with the
+// same coordinates as a core cluster (counted in *nsame); returns the tier of
+// each cluster (1 = sensitive).
+static char *add_tier(tss_result_t *res, const tss_result_t *sres, int *nsame) {
+  int nc = res->npeaks;
+  ival_t *v = xmalloc(sizeof(ival_t) * (nc ? nc : 1));
+  for (int i = 0; i < nc; i++) {
+    const tss_peak_t *p = &res->peaks[i];
+    v[i] = (ival_t){p->chr, p->strand, p->start, p->end};
+  }
+  qsort(v, nc, sizeof(ival_t), cmp_ival_full);
+  res->peaks = xrealloc(res->peaks, sizeof(tss_peak_t) * (nc + sres->npeaks + 1));
+  res->cap = nc + sres->npeaks + 1;
+  *nsame = 0;
+  for (int i = 0; i < sres->npeaks; i++) {
+    const tss_peak_t *p = &sres->peaks[i];
+    ival_t key = {p->chr, p->strand, p->start, p->end};
+    if (bsearch(&key, v, nc, sizeof(ival_t), cmp_ival_full) != NULL) {
+      (*nsame)++;
+      continue;
+    }
+    res->peaks[res->npeaks++] = *p;
+  }
+  free(v);
+  char *tier = xcalloc(res->npeaks ? res->npeaks : 1, 1);
+  for (int i = nc; i < res->npeaks; i++) tier[i] = 1;
+  return tier;
 }
 
 // Main -----------------------------------------------------------------------
@@ -481,17 +520,21 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     else if (strcmp(a, "-srnaSizes") == 0) dst = &o.srna_sizes;
     else if (strcmp(a, "-LP") == 0) dst = &o.lp;
     else if (strcmp(a, "-localSize") == 0) dst = &o.localsize;
-    else if (strcmp(a, "-relaxL") == 0) dst = &o.rL;
-    else if (strcmp(a, "-relaxLP") == 0) dst = &o.rLP;
-    else if (strcmp(a, "-relaxNtagThreshold") == 0) dst = &o.rntag;
-    else if (strcmp(a, "-relaxMinDist") == 0) dst = &o.rmindist;
-    else if (strcmp(a, "-minYRFrac") == 0) dst = &o.min_yr;
-    else if (strcmp(a, "-minMedianLength") == 0) dst = &o.min_len;
-    else if (strcmp(a, "-coreMinMedianLength") == 0) dst = &o.core_min_len;
-    if (dst == &o.lp || dst == &o.localsize || dst == &o.rL || dst == &o.rLP ||
-        dst == &o.rntag || dst == &o.rmindist || dst == &o.min_yr || dst == &o.min_len ||
-        dst == &o.core_min_len) {
-      if (o.newopt == NULL) o.newopt = a;
+    else if (strcmp(a, "-sensitiveL") == 0) dst = &o.sL;
+    else if (strcmp(a, "-sensitiveLP") == 0) dst = &o.sLP;
+    else if (strcmp(a, "-sensitiveNtagThreshold") == 0) dst = &o.sntag;
+    else if (strcmp(a, "-sensitiveMinDist") == 0) dst = &o.smindist;
+    else if (strcmp(a, "-tierOverlap") == 0) dst = &o.overlap;
+    else if (strcmp(a, "-coreMinYRFrac") == 0) dst = &o.yr[0];
+    else if (strcmp(a, "-sensitiveMinYRFrac") == 0) dst = &o.yr[1];
+    else if (strcmp(a, "-coreMinMedianLength") == 0) dst = &o.len[0];
+    else if (strcmp(a, "-sensitiveMinMedianLength") == 0) dst = &o.len[1];
+    else if (strcmp(a, "-coreFilterSpikes") == 0) dst = &o.spikes[0];
+    else if (strcmp(a, "-sensitiveFilterSpikes") == 0) dst = &o.spikes[1];
+    const char **newdst[] = {&o.lp, &o.localsize, &o.sL, &o.sLP, &o.sntag, &o.smindist,
+      &o.overlap, &o.yr[0], &o.yr[1], &o.len[0], &o.len[1], &o.spikes[0], &o.spikes[1]};
+    for (size_t k = 0; dst != NULL && k < sizeof(newdst) / sizeof(newdst[0]); k++) {
+      if (dst == newdst[k] && o.newopt == NULL) o.newopt = a;
     }
     if (dst != NULL) {
       if (i + 1 >= argc) quit("Missing value for %s", a);
@@ -517,13 +560,8 @@ int cmd_call(int argc, char **argv, const char *cmd) {
       o.noshape = 1;
     } else if (strcmp(a, "-homerCompat") == 0) {
       o.homer_compat = 1;
-    } else if (strcmp(a, "-filterSpikes") == 0) {
-      o.spikes = 1;
-      if (o.newopt == NULL) o.newopt = a;
-    } else if (strcmp(a, "-sensitive") == 0 || strcmp(a, "-exploratory") == 0) {
-      int pr = a[1] == 's' ? 1 : 2;
-      if (o.preset && o.preset != pr) quit("Use only one of -sensitive and -exploratory");
-      o.preset = pr;
+    } else if (strcmp(a, "-sensitive") == 0) {
+      o.sensitive = 1;
       if (o.newopt == NULL) o.newopt = a;
     } else if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) {
       usage_call(stdout);
@@ -537,22 +575,46 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   if (o.homer_compat && o.newopt != NULL) {
     quit("%s is not available with -homerCompat", o.newopt);
   }
-  if (o.preset) {
-    if (o.rL == NULL) o.rL = "0";
-    if (o.rmindist == NULL) o.rmindist = "50";
-    if (o.preset == 2 && o.rntag == NULL) o.rntag = "1";
-    if (o.min_yr == NULL) o.min_yr = "0.5";
-    if (o.min_len == NULL) o.min_len = "24";
+  if (!o.sensitive && (o.sL || o.sLP || o.sntag || o.smindist || o.overlap ||
+      o.yr[1] || o.len[1] || o.spikes[1])) {
+    quit("The -sensitive... options and -tierOverlap need -sensitive");
   }
-  int tiered = o.rL || o.rLP || o.rntag || o.rmindist;
-  if (o.core_min_len && !tiered) {
-    quit("-coreMinMedianLength needs tiered calling (-sensitive, -relaxL, ...); "
-        "without it use -minMedianLength");
+  // Defaults of the default mode: clusters at least 50 bp apart, and the
+  // read filters
+  if (!o.homer_compat) {
+    if (o.mindist == NULL) o.mindist = "50";
+    if (o.len[0] == NULL) o.len[0] = "24";
+    if (o.spikes[0] == NULL) o.spikes[0] = "yes";
+    if (o.sensitive) {
+      if (o.yr[1] == NULL) o.yr[1] = "0.5";
+      if (o.len[1] == NULL) o.len[1] = "24";
+      if (o.spikes[1] == NULL) o.spikes[1] = "yes";
+      if (o.sL == NULL) o.sL = "0";
+    }
   }
-  int filters = o.min_yr || o.min_len || o.core_min_len || o.spikes;
-  double min_yr = o.min_yr ? perl_num(o.min_yr) : 0;
-  double min_len = o.min_len ? perl_num(o.min_len) : 0;
-  double core_min_len = o.core_min_len ? perl_num(o.core_min_len) : 0;
+  int ntiers = o.sensitive ? 2 : 1;
+  int has_yr[2] = {0, 0}, has_len[2] = {0, 0}, has_spikes[2] = {0, 0};
+  double min_yr[2] = {0, 0}, min_len[2] = {0, 0};
+  for (int t = 0; t < ntiers; t++) {
+    has_yr[t] = o.yr[t] != NULL && strcmp(o.yr[t], "none") != 0;
+    has_len[t] = o.len[t] != NULL && strcmp(o.len[t], "none") != 0;
+    if (has_yr[t]) min_yr[t] = perl_num(o.yr[t]);
+    if (has_len[t]) min_len[t] = perl_num(o.len[t]);
+    if (o.spikes[t] != NULL) {
+      if (strcmp(o.spikes[t], "yes") == 0) has_spikes[t] = 1;
+      else if (strcmp(o.spikes[t], "no") != 0) quit("-%sFilterSpikes must be yes or no",
+          t ? "sensitive" : "core");
+    }
+  }
+  int filters = has_yr[0] || has_yr[1] || has_len[0] || has_len[1] ||
+      has_spikes[0] || has_spikes[1];
+  int overlap_mode = 0;   // the tier kept where valid clusters overlap; 2 = both
+  if (o.overlap != NULL) {
+    if (strcmp(o.overlap, "core") == 0) overlap_mode = 0;
+    else if (strcmp(o.overlap, "sensitive") == 0) overlap_mode = 1;
+    else if (strcmp(o.overlap, "both") == 0) overlap_mode = 2;
+    else quit("-tierOverlap must be core, sensitive or both");
+  }
   if (o.gtf != NULL) {
     struct stat gst;
     if (stat(o.gtf, &gst) != 0 || !S_ISREG(gst.st_mode)) {
@@ -575,9 +637,11 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     }
     fasta = o.genome;
   }
-  if ((o.min_yr || o.spikes) && fasta == NULL) {
-    quit("%s needs the genome sequence (-genome <FASTA>)",
-        o.min_yr ? "-minYRFrac" : "-filterSpikes");
+  for (int t = 0; t < ntiers; t++) {
+    if (has_yr[t] && fasta == NULL) {
+      quit("-%sMinYRFrac needs the genome sequence (-genome <FASTA>); set it to "
+          "none to call without it", t ? "sensitive" : "core");
+    }
   }
   int have_input = o.inputdir != NULL && o.inputdir[0] != '\0';
   int have_rna = o.rnadir != NULL && o.rnadir[0] != '\0';
@@ -602,26 +666,28 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   if (o.lp != NULL) tss_params_set(&tp, "-LP", o.lp);
   if (o.localsize != NULL) tss_params_set(&tp, "-localSize", o.localsize);
   if (tp.peak_size < 1) quit("-size must be at least 1");
-  // The relaxed tier: the core settings with the -relax* ones on top
-  tss_params_t rp = tp;
-  if (o.rL != NULL) tss_params_set(&rp, "-L", o.rL);
-  if (o.rLP != NULL) tss_params_set(&rp, "-LP", o.rLP);
-  if (o.rntag != NULL) tss_params_set(&rp, "-ntagThreshold", o.rntag);
-  if (o.rmindist != NULL) tss_params_set(&rp, "-minDist", o.rmindist);
+  // The sensitive tier: the core settings with the -sensitive* ones on top
+  tss_params_t sp = tp;
+  if (o.sL != NULL) tss_params_set(&sp, "-L", o.sL);
+  if (o.sLP != NULL) tss_params_set(&sp, "-LP", o.sLP);
+  if (o.sntag != NULL) tss_params_set(&sp, "-ntagThreshold", o.sntag);
+  if (o.smindist != NULL) tss_params_set(&sp, "-minDist", o.smindist);
 
   tagdir_t *td = tagdir_open(o.tagdir);
   tagdir_t *ti = have_input ? tagdir_open(o.inputdir) : NULL;
   tagdir_t *tr = have_rna ? tagdir_open(o.rnadir) : NULL;
-  tss_result_t res, core;
-  memset(&core, 0, sizeof(core));
+  tss_result_t res;
+  char *tier = NULL;    // 1 for sensitive clusters
+  int nsame = 0;        // sensitive clusters identical to a core one
   debug_mark("start");
-  if (tiered) {
-    fprintf(stderr, "\tCore clusters:\n");
-    tss_cluster_run(&core, &tp, td);
-    fprintf(stderr, "\tRelaxed clusters (reported):\n");
-    tss_cluster_run(&res, &rp, td);
-  } else {
-    tss_cluster_run(&res, &tp, td);
+  if (o.sensitive) fprintf(stderr, "\tCore TSS clusters:\n");
+  tss_cluster_run(&res, &tp, td);
+  if (o.sensitive) {
+    fprintf(stderr, "\tSensitive TSS clusters:\n");
+    tss_result_t sres;
+    tss_cluster_run(&sres, &sp, td);
+    tier = add_tier(&res, &sres, &nsame);
+    tss_result_free(&sres);
   }
   debug_mark("clusters");
   int n = res.npeaks;
@@ -780,58 +846,6 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     }
   }
 
-  // Tiered calling: the core clusters' ratios vs. input and RNA-seq, counted
-  // and computed as for the reported clusters (the thresholds come later).
-  double *core_fold = NULL, *core_rfold = NULL;
-  if (tiered) {
-    int nc = core.npeaks;
-    window_t *cw[2];
-    for (int w = 0; w < 2; w++) cw[w] = xcalloc(nc ? nc : 1, sizeof(window_t));
-    for (int i = 0; i < nc; i++) {
-      const tss_peak_t *p = &core.peaks[i];
-      int minus = p->strand == 1;
-      long s, e;
-      adjust_region(&sense, p->start, p->end, minus, &s, &e);
-      long ref = (s + e) / 2;
-      cw[0][i] = (window_t){(int)(ref - half_sense), (int)(ref + half_sense),
-        minus ? 1 : 0, 1};
-      if (have_rna && up.ok) {
-        adjust_region(&up, p->start, p->end, minus, &s, &e);
-        cw[1][i] = (window_t){(int)s, (int)e, minus ? 1 : 0,
-          s >= 0 || fixed(FIX_NEGSTART)};
-      }
-    }
-    double *cc[2], *rc[2];
-    for (int w = 0; w < 2; w++) {
-      cc[w] = xmalloc(sizeof(double) * (nc ? nc : 1));
-      rc[w] = xmalloc(sizeof(double) * (nc ? nc : 1));
-    }
-    quantify(td, &core, td, cw, 1, TSS_STRAND_SAME, cc);
-    if (ti) quantify(ti, &core, td, cw, 1, TSS_STRAND_SAME, cc + 1);
-    if (tr) quantify(tr, &core, td, cw, 2, rna_mode, rc);
-    core_fold = xmalloc(sizeof(double) * (nc ? nc : 1));
-    core_rfold = xmalloc(sizeof(double) * (nc ? nc : 1));
-    char tmp[48];
-    for (int i = 0; i < nc; i++) {
-      double csv = normalized_count(tmp, sizeof(tmp), cc[0][i], cs_tot);
-      core_fold[i] = core_rfold[i] = 0;
-      if (ti) {
-        double inv = normalized_count(tmp, sizeof(tmp), cc[1][i], in_tot);
-        core_fold[i] = perl_log2_ratio(csv, inv, pc, 360);
-      }
-      if (tr) {
-        int w = cw[1][i].keep ? 1 : 0;
-        double rv = normalized_count(tmp, sizeof(tmp), rc[w][i], rna_tot);
-        core_rfold[i] = perl_log2_ratio(csv, rv, pc, 911);
-      }
-    }
-    for (int w = 0; w < 2; w++) {
-      free(cw[w]);
-      free(cc[w]);
-      free(rc[w]);
-    }
-    debug_mark("core counts");
-  }
 
   // findcsRNATSS.pl lines 378-871
   annot_result_t ann;
@@ -929,23 +943,9 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     perl_fmt(perl_log2_ratio(r->csv, r->rcsv, pc, 994),
         r->revfold, sizeof(r->revfold));
   }
-  // A reported cluster is in the core tier when it overlaps, on its strand,
-  // a valid core cluster.
-  char *in_core = NULL;
-  int ncore_valid = 0, nin_core = 0;
-  if (tiered) {
-    int *cv = xmalloc(sizeof(int) * (core.npeaks ? core.npeaks : 1));
-    for (int i = 0; i < core.npeaks; i++) {
-      if ((!ti || core_fold[i] > input_thresh) &&
-          (!tr || nofilter || core_rfold[i] > rna_thresh)) {
-        cv[ncore_valid++] = i;
-      }
-    }
-    in_core = tier_overlaps(&res, &core, cv, ncore_valid);
-    for (int i = 0; i < n; i++) nin_core += in_core[i];
-    free(cv);
-  }
-  int nfilt_yr = 0, nfilt_len = 0, nfilt_core_len = 0, nfilt_spike = 0, nvalid = 0;
+  // Removed by each filter in each tier (of the clusters over input and RNA)
+  int nfilt[2][3] = {{0, 0, 0}, {0, 0, 0}};
+  int nvalid = 0, npass = 0;
   for (int i = 0; i < n; i++) {
     row_t *r = &rows[i];
     int good = 1;
@@ -967,48 +967,71 @@ int cmd_call(int argc, char **argv, const char *cmd) {
     if (good) noverboth++;
     if (filters) {
       const shape_row_t *sr = &sctx.rows[i];
-      int test = !tiered || !in_core[i];
-      if (test && o.min_yr && !isnan(sr->yr_frac) && !(sr->yr_frac > min_yr)) {
-        nfilt_yr += good;
+      int t = tier ? tier[i] : 0;
+      if (has_yr[t] && !isnan(sr->yr_frac) && !(sr->yr_frac > min_yr[t])) {
+        nfilt[t][0] += good;
         good = 0;
         strcat(r->status, "-YRFrac");
       }
-      const char *len_opt = test ? o.min_len : o.core_min_len;
-      double len_cut = test ? min_len : core_min_len;
-      if (len_opt && !isnan(sr->med_len) && !(sr->med_len > len_cut)) {
-        if (test) nfilt_len += good;
-        else nfilt_core_len += good;
+      if (has_len[t] && !isnan(sr->med_len) && !(sr->med_len > min_len[t])) {
+        nfilt[t][1] += good;
         good = 0;
         strcat(r->status, "-readLength");
       }
-      if (o.spikes && sr->reads >= SPIKE_READS && sr->top_frac >= SPIKE_FRAC &&
+      if (has_spikes[t] && sr->reads >= SPIKE_READS && sr->top_frac >= SPIKE_FRAC &&
           sr->yr_frac < SPIKE_YR) {
-        nfilt_spike += good;
+        nfilt[t][2] += good;
         good = 0;
         strcat(r->status, "-spike");
       }
     }
     if (good) {
-      nvalid++;
+      npass++;
       snprintf(r->status, sizeof(r->status), "valid");
     }
     r->good = good;
     r->distal = o.gtf == NULL || !ann.rows[i].has_dist ||
         labs(ann.rows[i].dist) > dist_thresh;
-    if (good && r->distal) ndistal++;
     // Without RNA-seq every cluster is unstable (U), and so is the
     // antisense side of a bidirectional one.
     r->is_stable = tr && r->stablev > stable_thresh;
     r->bi = r->has_rev && r->rcsv > bi_thresh;
     snprintf(r->re, sizeof(r->re), "%s%s", r->is_stable ? "S" : "U",
         !r->bi ? "" : tr && r->rrnav > stable_thresh ? "S" : "U");
-    if (good) {
-      if (r->bi) nbi++;
-      if (r->is_stable) nstable++;
-      const char *codes[] = {"SS", "SU", "S", "US", "UU", "U"};
-      for (int k = 0; k < 6; k++) {
-        if (strcmp(r->re, codes[k]) == 0) ncodes[k]++;
-      }
+  }
+  // Where a valid core and a valid sensitive cluster overlap, -tierOverlap
+  // keeps one of them (or both).
+  int ndropped = 0;
+  if (tier && overlap_mode != 2) {
+    int *w = xmalloc(sizeof(int) * (n ? n : 1));
+    int m = 0;
+    for (int i = 0; i < n; i++) {
+      if (rows[i].good && tier[i] == overlap_mode) w[m++] = i;
+    }
+    char *ov = tier_overlaps(&res, &res, w, m);
+    for (int i = 0; i < n; i++) {
+      row_t *r = &rows[i];
+      if (!r->good || tier[i] == overlap_mode || !ov[i]) continue;
+      r->good = 0;
+      snprintf(r->status, sizeof(r->status), "%s",
+          overlap_mode == 0 ? "overlapsCore" : "overlapsSensitive");
+      ndropped++;
+    }
+    free(ov);
+    free(w);
+  }
+  int nvalid_tier[2] = {0, 0};
+  for (int i = 0; i < n; i++) {
+    const row_t *r = &rows[i];
+    if (!r->good) continue;
+    nvalid++;
+    nvalid_tier[tier ? tier[i] : 0]++;
+    if (r->distal) ndistal++;
+    if (r->bi) nbi++;
+    if (r->is_stable) nstable++;
+    const char *codes[] = {"SS", "SU", "S", "US", "UU", "U"};
+    for (int k = 0; k < 6; k++) {
+      if (strcmp(r->re, codes[k]) == 0) ncodes[k]++;
     }
   }
 
@@ -1027,7 +1050,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   for (int k = 0; k < 2; k++) {
     FILE *fp = k == 0 ? ftss : fall;
     fputs(header, fp);
-    fputs(tiered ? "\tTier\n" : "\n", fp);
+    fputs(tier ? "\tTier\n" : "\n", fp);
   }
   char vbuf[64];
   for (int i = 0; i < n; i++) {
@@ -1062,7 +1085,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
           r->is_stable ? "stable" : "unstable",
           r->bi ? "bidirectional" : "unidirectional", r->re,
           a ? a->dist2donor : "", a ? a->donor : "");
-      if (tiered) fputs(in_core[i] ? "\tcore" : "\trelaxed", fp);
+      if (tier) fputs(tier[i] ? "\tsensitive" : "\tcore", fp);
       fputc('\n', fp);
     }
   }
@@ -1108,7 +1131,11 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   fprintf(fs, "\ttotal over input\t%d\n", noverinput);
   fprintf(fs, "\ttotal over rna  \t%d\n", noverrna);
   fprintf(fs, "\ttotal over both \t%d\n", noverboth);
-  if (filters) fprintf(fs, "\ttotal passing read filters\t%d\n", nvalid);
+  if (filters) fprintf(fs, "\ttotal passing read filters\t%d\n", npass);
+  if (tier && overlap_mode != 2) {
+    fprintf(fs, "\ttotal without overlapping %s clusters\t%d\n",
+        overlap_mode == 0 ? "core" : "sensitive", nvalid);
+  }
   if (ntss == 0 && !fixed(FIX_REPORT)) {
     // Perl dies dividing by ntss in the next line.
     close_out(fs, stats_path);
@@ -1141,32 +1168,37 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   fprintf(fs, "\tTotal FP (exon) regions: %d\n", ann.nfp_rna);
   if (nofilter) fprintf(fs, "\tRNA-seq was not used to filter putative TSS clusters\n");
   fprintf(fs, "Normalized tag threshold used for initial TSS cluster calls: %s\n", o.ntag);
-  if (tiered) {
-    fprintf(fs, "\nTiered calling, relaxed settings:");
-    if (o.rL) fprintf(fs, " -L %s", o.rL);
-    if (o.rLP) fprintf(fs, " -LP %s", o.rLP);
-    if (o.rntag) fprintf(fs, " -ntagThreshold %s", o.rntag);
-    if (o.rmindist) fprintf(fs, " -minDist %s", o.rmindist);
-    fprintf(fs, "\n\tcore clusters\t%d\n", core.npeaks);
-    fprintf(fs, "\tvalid core clusters\t%d\n", ncore_valid);
-    fprintf(fs, "\treported clusters in the core tier\t%d\n", nin_core);
-    fprintf(fs, "\treported clusters in the relaxed tier\t%d\n", n - nin_core);
+  if (tier) {
+    fprintf(fs, "\nSensitive TSS clusters:");
+    if (o.sL) fprintf(fs, " -L %s", o.sL);
+    if (o.sLP) fprintf(fs, " -LP %s", o.sLP);
+    if (o.sntag) fprintf(fs, " -ntagThreshold %s", o.sntag);
+    if (o.smindist) fprintf(fs, " -minDist %s", o.smindist);
+    fprintf(fs, "\n");
+    int ntier[2] = {0, 0};
+    for (int i = 0; i < n; i++) ntier[(int)tier[i]]++;
+    fprintf(fs, "\tcore TSS clusters\t%d (%d valid)\n", ntier[0], nvalid_tier[0]);
+    fprintf(fs, "\tsensitive TSS clusters\t%d (%d valid), besides %d identical to core ones\n",
+        ntier[1], nvalid_tier[1], nsame);
+    fprintf(fs, "\toverlapping valid clusters kept\t%s (%d dropped)\n",
+        overlap_mode == 0 ? "core" : overlap_mode == 1 ? "sensitive" : "both", ndropped);
   }
   if (filters) {
-    fprintf(fs, "\nRead filters (%s):", tiered ? "relaxed tier" : "all clusters");
-    if (o.min_yr) fprintf(fs, " YRFrac > %s", o.min_yr);
-    if (o.min_len) fprintf(fs, "%s medianLength > %s", o.min_yr ? "," : "", o.min_len);
-    fprintf(fs, "\n");
-    if (o.min_yr) fprintf(fs, "\tremoved by YRFrac\t%d\n", nfilt_yr);
-    if (o.min_len) fprintf(fs, "\tremoved by read length\t%d\n", nfilt_len);
-    if (o.core_min_len) {
-      fprintf(fs, "Read filter (core tier): medianLength > %s\n"
-          "\tremoved by read length\t%d\n", o.core_min_len, nfilt_core_len);
+    fprintf(fs, "\nRead filters (clusters over input and RNA-seq removed by each):\n");
+    for (int t = 0; t < ntiers; t++) {
+      fprintf(fs, "\t%s:", t ? "sensitive" : "core");
+      if (has_yr[t]) fprintf(fs, " YRFrac > %s", o.yr[t]);
+      if (has_len[t]) fprintf(fs, "%s medianLength > %s", has_yr[t] ? "," : "", o.len[t]);
+      if (has_spikes[t]) fprintf(fs, "%s spikes", has_yr[t] || has_len[t] ? "," : "");
+      if (!has_yr[t] && !has_len[t] && !has_spikes[t]) fprintf(fs, " none");
+      fprintf(fs, "\n");
+      if (has_yr[t]) fprintf(fs, "\t\tYRFrac\t%d\n", nfilt[t][0]);
+      if (has_len[t]) fprintf(fs, "\t\tread length\t%d\n", nfilt[t][1]);
+      if (has_spikes[t]) fprintf(fs, "\t\tspikes\t%d\n", nfilt[t][2]);
     }
-    if (o.spikes) {
-      fprintf(fs, "Spike filter (all clusters): %d reads or more, %g at one position, "
-          "YRFrac < %g\n\tremoved as spikes\t%d\n", SPIKE_READS, SPIKE_FRAC, SPIKE_YR,
-          nfilt_spike);
+    if (has_spikes[0] || has_spikes[1]) {
+      fprintf(fs, "\tspikes: %d reads or more, %g of them at one position and YRFrac < %g%s\n",
+          SPIKE_READS, SPIKE_FRAC, SPIKE_YR, fasta ? "" : " (not applied without a genome)");
     }
   }
   fprintf(fs, "\nRead threshold for input/RNA distribution: %s\n", MIN_CSRNA_RATIO);
@@ -1235,10 +1267,7 @@ int cmd_call(int argc, char **argv, const char *cmd) {
   free(all_path);
   free(stats_path);
   free(rows);
-  free(in_core);
-  free(core_fold);
-  free(core_rfold);
-  if (tiered) tss_result_free(&core);
+  free(tier);
   if (o.gtf != NULL) annot_free(&ann, n);
   for (int w = 0; w < 4; w++) {
     if (w < 3) free(cs_counts[w]);

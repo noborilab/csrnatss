@@ -150,3 +150,12 @@ awk 'BEGIN{
   print ">c1"; s = ""
   for (i = 1; i <= 20000; i++) { s = s (i in b ? b[i] : "A"); if (i % 60 == 0) { print s; s = "" } }
   if (s != "") print s }' > "$out/filters/genome.fa"
+
+# tiers: a strong pile at 5000-5001 and 3 reads at 5070 over one read every
+# 100 bp, so that -L 2 removes the cluster at 5070 (its local fold is too
+# low) and -L 0 keeps it, overlapping the one at 5000.
+mkdir -p "$out/tiers"
+{ printf '5000 + 20\n5001 + 20\n5070 + 3\n'
+  for p in $(seq 1000 100 9900); do [ "$p" -ge 4900 ] && [ "$p" -le 5200 ] || echo "$p + 1"; done
+} | mktd "$out/tiers/cs" 1000000
+printf '5000 + 1\n' | mktd "$out/tiers/in" 1000000

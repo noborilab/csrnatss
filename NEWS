@@ -1,17 +1,19 @@
 CHANGES IN VERSION 0.8.0 (2026-12-01)
 -------------------------------------
 
-* Tiered calling in `call` (default mode only): -relaxL, -relaxLP,
-  -relaxNtagThreshold and -relaxMinDist cluster the reads a second time with
-  relaxed settings, and report those clusters with a Tier column, core for
-  those overlapping a valid cluster from the normal settings and relaxed for
-  the rest.
+* `call` in the default mode clusters with -minDist 50 unless given, and
+  applies read filters to every cluster: a median read length above 24 nt
+  (-coreMinMedianLength) and no spikes, i.e. 10 or more reads, 90% of them
+  at one position, without a YR initiator (-coreFilterSpikes). With
+  -homerCompat neither applies.
 
-* Read filters: -minYRFrac and -minMedianLength (on the relaxed tier, or on
-  every cluster without one), -coreMinMedianLength (on the core tier) and
-  -filterSpikes (on every cluster), recorded in
-  the TSS status. -sensitive and -exploratory set the combinations chosen in
-  a sensitivity study on six Arabidopsis shoot libraries.
+* -sensitive adds a second set of TSS clusters found with -L 0 (or
+  -sensitiveL, -sensitiveLP, -sensitiveNtagThreshold, -sensitiveMinDist),
+  reported with the core ones and labelled in a new Tier column, with their
+  own read filters (-sensitiveMinYRFrac 0.5, -sensitiveMinMedianLength 24,
+  -sensitiveFilterSpikes yes; -coreMinYRFrac is off by default).
+  -tierOverlap core|sensitive|both chooses which of overlapping valid core
+  and sensitive clusters to keep (core).
 
 * `call` passes -LP and -localSize on to the clustering.
 

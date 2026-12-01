@@ -240,7 +240,7 @@ check "call: -homerCompat writes shape.txt only with -shape" \
   bash -c "[ ! -f '$SH/compat/out.shape.txt' ] && [ -f '$SH/compat.shape/out.shape.txt' ]"
 
 echo
-echo "Duplicate clusters, read filters and tiered calling:"
+echo "Duplicate clusters, read filters and the sensitive tier:"
 "$CSRNATSS" findpeaks "$F/dups/cs" -size 100 -tagThreshold 3 -L 0 -minDist 50 -homerCompat 2> /dev/null |
   grep -v '^#' > "$F/dups/compat.txt"
 "$CSRNATSS" findpeaks "$F/dups/cs" -size 100 -tagThreshold 3 -L 0 -minDist 50 2> /dev/null |
@@ -251,34 +251,34 @@ check "dups: by default only the one with the higher score" \
   bash -c "[ \$(grep -c \$'\tc1\t1053\t1153\t+\t190.0' '$F/dups/default.txt') = 1 ] &&
     [ \$(grep -c \$'\tc1\t1053\t1153\t+' '$F/dups/default.txt') = 1 ]"
 FI="$F/filters"
-call_case filters spikes -genome "$FI/genome.fa" -L 0 -filterSpikes
-call_case filters yr -genome "$FI/genome.fa" -L 0 -minYRFrac 0.5
-call_case filters len -genome "$FI/genome.fa" -L 0 -minMedianLength 24
-call_case filters compat -genome "$FI/genome.fa" -L 0 -minYRFrac 0.5
-call_case filters nogenome -genome none -L 0 -minYRFrac 0.5
+call_case filters default -genome "$FI/genome.fa" -L 0
+call_case filters compat -genome "$FI/genome.fa" -L 0
+call_case filters off -genome "$FI/genome.fa" -L 0 -coreMinMedianLength none -coreFilterSpikes no
+call_case filters yr -genome "$FI/genome.fa" -L 0 -coreMinYRFrac 0.5 -coreMinMedianLength none -coreFilterSpikes no
+call_case filters compat.yr -genome "$FI/genome.fa" -L 0 -coreMinYRFrac 0.5 -homerCompat
+call_case filters nogenome -genome none -L 0 -coreMinYRFrac 0.5
+call_case filters nogenome.sens -genome none -L 0 -sensitive
+call_case filters nosens -genome "$FI/genome.fa" -L 0 -sensitiveL 1
 statuses() {  # statuses <dir>: TSS status of the clusters at 3000, 7000, 11000 and 15000
   local p
   for p in 3000 7000 11000 15000; do printf '%s ' "$(col "$1/out.alltss.txt" $p 26)"; done
 }
-check "filters: -filterSpikes removes only the pile without an initiator" \
-  test "$(statuses "$FI/spikes")" = "FP-spike valid valid valid "
-check "filters: -minYRFrac removes the clusters without an initiator" \
+check "filters: by default spikes and short reads are removed" \
+  test "$(statuses "$FI/default")" = "FP-spike valid FP-readLength valid "
+check "filters: none with -homerCompat" \
+  test "$(statuses "$FI/compat")" = "valid valid valid valid "
+check "filters: each can be turned off" \
+  test "$(statuses "$FI/off")" = "valid valid valid valid "
+check "filters: -coreMinYRFrac removes the clusters without an initiator" \
   test "$(statuses "$FI/yr")" = "FP-YRFrac valid valid FP-YRFrac "
-check "filters: -minMedianLength removes the 22-nt cluster" \
-  test "$(statuses "$FI/len")" = "valid valid FP-readLength valid "
-call_case filters tier -genome "$FI/genome.fa" -L 0 -relaxMinDist 50 -minMedianLength 24
-call_case filters corelen -genome "$FI/genome.fa" -L 0 -relaxMinDist 50 -minMedianLength 24 -coreMinMedianLength 24
-call_case filters corelen.notier -genome "$FI/genome.fa" -L 0 -coreMinMedianLength 24
-check "filters: -minMedianLength leaves the core tier alone" \
-  test "$(col "$FI/tier/out.alltss.txt" 11000 26) $(col "$FI/tier/out.alltss.txt" 11000 33)" = "valid core"
-check "filters: -coreMinMedianLength filters the core tier" \
-  test "$(col "$FI/corelen/out.alltss.txt" 11000 26) $(col "$FI/corelen/out.alltss.txt" 11000 33)" = "FP-readLength core"
-check "filters: -coreMinMedianLength needs tiered calling" \
-  grep -q "needs tiered calling" "$FI/corelen.notier/err.txt"
-check "filters: refused with -homerCompat" grep -q "not available with -homerCompat" "$FI/compat/err.txt"
-check "filters: -minYRFrac needs a genome" grep -q "needs the genome sequence" "$FI/nogenome/err.txt"
+check "filters: refused with -homerCompat" grep -q "not available with -homerCompat" "$FI/compat.yr/err.txt"
+check "filters: -coreMinYRFrac needs a genome" grep -q "coreMinYRFrac needs the genome" "$FI/nogenome/err.txt"
+check "filters: so does -sensitive, for its YRFrac filter" \
+  grep -q "sensitiveMinYRFrac needs the genome" "$FI/nogenome.sens/err.txt"
+check "filters: the -sensitive... options need -sensitive" grep -q "need -sensitive" "$FI/nosens/err.txt"
 
-# Tiered calling gives what a core run and a relaxed run give together.
+# The tiers of -sensitive are what a core run and a sensitive run give, with
+# overlapping valid clusters resolved by -tierOverlap.
 TI="$OUT/tiered"
 mkdir -p "$TI"
 PT="-genome $DATA/genome.fa -gtf $DATA/annotation.gtf -size 100 -ntagThreshold 3 -pseudoCount 1 -defaultLog2Fold 1 -L 2 -includeSingleExons"
@@ -289,35 +289,42 @@ tcall() {  # tcall <prefix> [args]
     > /dev/null 2>&1)
 }
 tcall core
-tcall relax -L 0 -minDist 50 -ntagThreshold 1
-tcall tier -relaxL 0 -relaxMinDist 50 -relaxNtagThreshold 1 -minYRFrac 0.5 -minMedianLength 24 -filterSpikes
-tcall sens -exploratory -filterSpikes
-check "tiered: the clusters and their columns are those of the relaxed run" \
-  cmp -s <(cut -f1-25,27-32 "$TI/relax.alltss.txt") <(cut -f1-25,27-32 "$TI/tier.alltss.txt")
-check "tiered: -exploratory is the same as its options" \
-  cmp -s "$TI/tier.alltss.txt" "$TI/sens.alltss.txt"
-awk -F'\t' '
-  FILENAME ~ /core.alltss/ { if (FNR > 1 && $26 == "valid") { n++; c[n] = $2; s[n] = $3; e[n] = $4; d[n] = $5 }; next }
-  FILENAME ~ /relax.shape/ {
-    if (/^#/) next
-    if ($1 == "tssClusterID") { for (i = 1; i <= NF; i++) h[$i] = i; next }
-    yr[$1] = $h["YRFrac"]; len[$1] = $h["medianLength"]; rd[$1] = $h["reads"]; top[$1] = $h["topPositionFrac"]; next
-  }
-  FNR == 1 { next }
-  {
-    inb = 0
-    for (k = 1; k <= n; k++) if (c[k] == $2 && d[k] == $5 && s[k] <= $4 && e[k] >= $3) inb = 1
-    y = yr[$1]; l = len[$1]
-    ok = $26 == "valid"
-    if (!inb && ((y != "NA" && y <= 0.5) || (l != "NA" && l <= 24))) ok = 0
-    if (y != "NA" && rd[$1] >= 10 && top[$1] >= 0.9 && y < 0.5) ok = 0
-    print $1 "\t" (ok ? "valid" : "no") "\t" (inb ? "core" : "relaxed")
-  }' "$TI/core.alltss.txt" "$TI/relax.shape.txt" "$TI/relax.alltss.txt" > "$TI/expected.txt"
-awk -F'\t' 'NR > 1 {print $1 "\t" ($26 == "valid" ? "valid" : "no") "\t" $33}' "$TI/tier.alltss.txt" \
-  > "$TI/got.txt"
-check "tiered: status and tier as worked out from the two runs" \
-  bash -c "[ \$(grep -c valid '$TI/got.txt') -gt 0 ] && [ \$(grep -c relaxed '$TI/got.txt') -gt 0 ] &&
-    [ \$(awk '\$2 == \"no\" && \$3 == \"relaxed\"' '$TI/got.txt' | wc -l) -gt 0 ] && cmp -s '$TI/expected.txt' '$TI/got.txt'"
+tcall sens -L 0 -ntagThreshold 1 -coreMinYRFrac 0.5
+for m in core sensitive both; do
+  tcall "tier.$m" -sensitive -sensitiveNtagThreshold 1 -tierOverlap $m
+  awk -F'\t' -v mode=$m '
+    function over(a, b) { return c[a] == c[b] && d[a] == d[b] && s[a] <= e[b] && e[a] >= s[b] }
+    FNR == 1 { f++; next }
+    { k = f ":" $1; c[k] = $2; s[k] = $3; e[k] = $4; d[k] = $5 }
+    f == 1 { core[$1] = 1; if ($26 == "valid") vc[k] = 1; next }
+    !($1 in core) && $26 == "valid" { vs[k] = 1 }
+    END {
+      for (a in vc) { keep = 1; if (mode == "sensitive") for (b in vs) if (over(a, b)) keep = 0
+        if (keep) print substr(a, 3) "\tcore" }
+      for (a in vs) { keep = 1; if (mode == "core") for (b in vc) if (over(a, b)) keep = 0
+        if (keep) print substr(a, 3) "\tsensitive" }
+    }' "$TI/core.alltss.txt" "$TI/sens.alltss.txt" | sort > "$TI/expected.$m.txt"
+  awk -F'\t' 'NR > 1 && $26 == "valid" {print $1 "\t" $33}' "$TI/tier.$m.alltss.txt" | sort > "$TI/got.$m.txt"
+  check "tiers: valid clusters with -tierOverlap $m as worked out from two runs" \
+    bash -c "grep -q 'core$' '$TI/got.$m.txt' && grep -q 'sensitive$' '$TI/got.$m.txt' &&
+      cmp -s '$TI/expected.$m.txt' '$TI/got.$m.txt'"
+done
+for m in core sensitive both; do
+  call_case tiers "$m" -genome none -L 2 -sensitive -sensitiveMinYRFrac none -tierOverlap "$m"
+done
+tiers() {  # tiers <dir>: status and tier of the clusters at 5000 and 5070
+  printf '%s %s ' "$(col "$1/out.alltss.txt" 5000 26)" "$(col "$1/out.alltss.txt" 5000 33)"
+  awk -F'\t' '$3 > 5000 && $3 <= 5070 && $4 >= 5070 {printf "%s %s", $26, $33}' "$1/out.alltss.txt"
+}
+check "tiers: -tierOverlap core drops the overlapping sensitive cluster" \
+  test "$(tiers "$F/tiers/core")" = "valid core overlapsCore sensitive"
+check "tiers: -tierOverlap sensitive drops the overlapping core cluster" \
+  test "$(tiers "$F/tiers/sensitive")" = "overlapsSensitive core valid sensitive"
+check "tiers: -tierOverlap both keeps both" \
+  test "$(tiers "$F/tiers/both")" = "valid core valid sensitive"
+check "tiers: every core cluster and each other sensitive one is reported once" \
+  test "$(tail -n +2 "$TI/tier.both.alltss.txt" | cut -f1 | sort | uniq -d | wc -l | tr -d ' ') $(($(wc -l < "$TI/tier.both.alltss.txt") - 1))" = \
+       "0 $(cat "$TI/core.alltss.txt" "$TI/sens.alltss.txt" | grep -v '^#' | cut -f1 | sort -u | wc -l | tr -d ' ')"
 
 echo
 echo "Determinism and independence of input order:"
@@ -441,9 +448,9 @@ threads_call multi.rnastrand "$M/multi_cs" - none -rna "$M/multi_rna" -rnaseqStr
 for c in 1 4; do
   mkdir -p "$OUT/threads/tier.$c"
   (cd "$OUT/threads/tier.$c" && "$CSRNATSS" call "$M/multi_cs" -i "$M/multi_in" -o out -genome "$M/multi_genome.fa" \
-    -gtf "$M/multi_genes.gtf" $P0 -exploratory -filterSpikes -cpu $c > /dev/null 2>&1)
+    -gtf "$M/multi_genes.gtf" $P0 -sensitive -sensitiveNtagThreshold 1 -cpu $c > /dev/null 2>&1)
 done
-check "call on multi with tiered calling and read filters" bash -c "cd '$OUT/threads' && [ -s tier.1/out.alltss.txt ] &&
+check "call on multi with -sensitive" bash -c "cd '$OUT/threads' && [ -s tier.1/out.alltss.txt ] &&
   for f in \$(cd tier.1 && ls out.*); do cmp -s <(grep -v '^cmd = ' tier.1/\$f) <(grep -v '^cmd = ' tier.4/\$f) || exit 1; done"
 awk -F'\t' 'NR > 1 {print $2 "\t" $3 - 1 "\t" $4 "\t" $1 "\t0\t" $5}' \
   "$OUT/threads/multi.default.1/out.alltss.txt" > "$OUT/threads/multi.bed"

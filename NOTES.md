@@ -7,9 +7,10 @@ described first.
 
 ## Default mode
 
-Without `-homerCompat`, csrnatss fixes the HOMER bugs and nondeterminism below. The
-method is unchanged: the same clustering, windows, sizes, thresholds and input
-filter. Each fix has a switch in `src/compat.h`, and for testing the variable
+Without `-homerCompat`, csrnatss fixes the HOMER bugs and nondeterminism below, and
+uses `-minDist 50` and the core read filters by default (see
+[Sensitive tier and read filters](#sensitive-tier-and-read-filters)). The windows,
+sizes, thresholds and input filter are HOMER's. Each fix has a switch in `src/compat.h`, and for testing the variable
 `CSRNATSS_FIXES` (a comma-separated list of the names below, `all` or `none`) turns
 on a subset. `tests/run_default.sh` shows each one on a small hand-made case.
 
@@ -116,72 +117,79 @@ fix a bug:
   as above it while the input scan does not, and windows of different sizes
   are compared (csRNA in 150 bp against RNA-seq in the 141 bp `-rnaRegion`).
 
-## Tiered calling and read filters
+## Sensitive tier and read filters
 
-These options exist only in the default mode, and none of them is on unless
-given. They come from a sensitivity study on the six TAIR12 shoot libraries,
-which asked how far the clustering can be relaxed and what read features of a
-cluster tell genuine initiation from noise.
+These options exist only in the default mode. They come from a sensitivity study
+on the six TAIR12 shoot libraries, which asked how far the clustering can be
+relaxed and which read features of a cluster tell genuine initiation from noise.
 
-With any of `-relaxL`, `-relaxLP`, `-relaxNtagThreshold` or `-relaxMinDist`,
-`call` clusters the reads twice: with the core settings (`-L`, `-LP`,
-`-ntagThreshold`, `-minDist` and the rest as given) and with the core settings
-plus the relaxed ones. The relaxed clusters are the ones reported and quantified.
-A relaxed cluster that overlaps, on its strand, a core cluster passing the input
-(and RNA-seq) filter is in the core tier, and the others are in the relaxed tier;
-`tss.txt` and `alltss.txt` gain a `Tier` column and `stats.txt` the counts. The
-learned thresholds do not depend on the clusters, so the core clusters are judged
-with the same ones. Because every reported cluster comes from the relaxed run, a
-core promoter gets the relaxed boundaries, and with a small `-relaxMinDist` it may
-be reported as several clusters, all in the core tier (col0 shoot 1 with
-`-sensitive`: 32,724 valid core clusters, 36,057 reported clusters in the core
-tier). Cluster counts and boundaries therefore differ from a run with the core
-settings alone.
+Two defaults differ from findcsRNATSS.pl's: clusters may be 50 bp apart
+(`-minDist 50` rather than twice `-size`), which splits broad promoters into
+their initiation sites at almost no cost in precision, and every cluster passes
+the core read filters below (a median read length above 24 nt and no spike).
+With `-homerCompat` neither applies and the new options are refused; HOMER's own
+options (`-size`, `-L`, `-minDist` and so on) work the same in both modes.
 
-The read filters use the features of `shape.txt` (computed even with `-noShape`)
-and add to a cluster's status, like `-overInput`, the name of each one it fails:
+`-sensitive` clusters the reads a second time, with `-L 0` unless
+`-sensitiveL`, `-sensitiveLP`, `-sensitiveNtagThreshold` or `-sensitiveMinDist`
+say otherwise (each defaults to the core setting). The core clusters and the
+sensitive clusters are both quantified and reported, with a `Tier` column
+(`core` or `sensitive`) in `tss.txt` and `alltss.txt`; a sensitive cluster with
+the same coordinates as a core one is left out, since it is the same cluster
+(with the same `-minDist`, `-L` only removes clusters, so every core cluster is
+also a sensitive one). Each tier has its own read filters, and where a valid core
+cluster and a valid sensitive cluster overlap on the same strand,
+`-tierOverlap` keeps the core one (`core`, the default, so that the sensitive
+tier only adds loci), the sensitive one (`sensitive`) or both (`both`). A
+dropped cluster's status is `overlapsCore` or `overlapsSensitive`. The input
+and RNA-seq thresholds are learned from annotation, not from the clusters, so
+both tiers share them.
 
-- `-minYRFrac <x>` (`-YRFrac`): YRFrac must be above x. Needs a genome.
-- `-minMedianLength <x>` (`-readLength`): the median read length must be above
-  x, which removes small RNAs.
-- `-filterSpikes` (`-spike`): removes clusters with at least 10 reads, 90% of
-  them at one position and YRFrac below 0.5. Needs a genome.
+The read filters use the features of `shape.txt` (computed even with
+`-noShape`) and add to a cluster's status, like `-overInput`, the name of each
+one it fails. "none" or "no" turns one off:
 
-The first two apply to the relaxed tier in tiered calling and to every cluster
-otherwise; `-filterSpikes` always applies to every cluster.
-`-coreMinMedianLength <x>` adds a read-length floor for the core tier (about 44
-core-tier calls per shoot library at 24, mostly away from annotated TSSs). In
-tiered calling the spike filter in effect acts on the core tier alone, because a
-relaxed-tier spike already fails `-minYRFrac 0.5`. A feature that is NA
-(no genome for the initiator, no read lengths in the tag directory) passes.
+| filter | core | sensitive | status |
+|---|---|---|---|
+| `-coreMinYRFrac`, `-sensitiveMinYRFrac` | none | 0.5 | `-YRFrac` |
+| `-coreMinMedianLength`, `-sensitiveMinMedianLength` | 24 | 24 | `-readLength` |
+| `-coreFilterSpikes`, `-sensitiveFilterSpikes` | yes | yes | `-spike` |
 
-`-sensitive` stands for `-relaxL 0 -relaxMinDist 50 -minYRFrac 0.5
--minMedianLength 24` and `-exploratory` adds `-relaxNtagThreshold 1`; options
-given explicitly take precedence. On the shoot libraries, with core settings
-`-size 100 -ntagThreshold 3 -L 2` and the input threshold learned with `-gtf`,
-`-sensitive` added about 36% more reproducible TSS loci (beyond chance) and 8,300
-new loci per library more than 500 bp from a core call, 68% of them reproduced in
-the other replicate, with 4.7% of the new loci in exon interiors against 3.3% of
-core loci. `-exploratory` nearly doubled the reproducible loci, but only about
-60% of its new loci reproduced, so it suits decay mutants and cross-replicate
-consensus sets better than reference sets. The study's reasons for each filter:
+YRFrac is the fraction of reads whose 5' end has a pyrimidine at -1 and a purine
+at +1, and needs a genome; a spike is a cluster with at least 10 reads, 90% of
+them at one position and YRFrac below 0.5, and is not detected without a
+genome. A feature that is NA (no read lengths in the tag directory, for
+instance) passes.
 
-- YRFrac separated likely true from exon-interior calls among the added clusters
-  with a depth-matched AUC of 0.83, and the cutoff learned on each library fell
-  between 0.55 and 0.65. On the core tier it would remove 5 to 8% of calls that
-  look as genuine as the rest (about 61% at annotated TSSs, 75 to 89% reproduced
-  in the other replicate, with more reads than the calls kept), so a low YRFrac
-  marks noise only among the added clusters, which is why it applies to the
-  relaxed tier only.
-- The read-length floor removes the 21 to 24 nt small RNAs that make up most
-  input-like calls: with YRFrac it removed 78% (`-sensitive`) or 57%
-  (`-exploratory`) of the input-like loci YRFrac leaves, for 0.1 to 0.4% of added
-  annotated-TSS loci. Learned models on length, complexity and entropy removed
-  more input-like calls but cost 4 to 7% of good ones.
+On col0 shoot 1 (`-size 100 -ntagThreshold 3 -L 2 -noFilterRNA`, the input
+threshold learned with `-gtf`), the core filters removed 124 of 39,135 valid
+core clusters, and `-sensitive` added 8,931 valid sensitive clusters after
+dropping 1,040 that overlapped a valid core cluster. The study's reasons for the
+filters and their defaults:
+
+- YRFrac separated likely true from exon-interior calls among the clusters that
+  relaxation adds (depth-matched AUC 0.83), and the cutoff learned on each
+  library fell between 0.55 and 0.65. Among core clusters a low YRFrac does not
+  mark noise: `YRFrac > 0.5` would remove 5 to 8% of them, and those look as
+  genuine as the rest (about 61% at annotated TSSs, 75 to 89% reproduced in the
+  other replicate, with more reads than the clusters kept), so the core tier has
+  no YRFrac filter by default.
+- The read-length floor removes 21 to 24 nt small RNAs, which make up most calls
+  in input libraries. Among the added clusters it removed 57 to 78% of the
+  input-like loci YRFrac leaves, for 0.1 to 0.4% of added annotated-TSS loci,
+  and among core clusters it removes a few dozen per library, mostly away from
+  annotated TSSs.
 - Concentration at one or two bases alone is not a filter: such clusters sat on
   a YR initiator 98% of the time and looked like sharp initiation, but the few
   without one (about 11 per library) were 3% at annotated TSSs and 2%
   RNA-supported.
+- Relative to the core settings, the sensitive tier with `-L 0` found about 36%
+  more reproducible TSS loci (beyond chance) and 8,300 new loci per library more
+  than 500 bp from a core call, 68% of them reproduced in the other replicate,
+  with 4.7% in exon interiors against 3.3% of core loci. Adding
+  `-sensitiveNtagThreshold 1` nearly doubled the reproducible loci, but only
+  about 60% of its new loci reproduced, so it suits decay mutants and
+  cross-replicate consensus sets better than reference sets.
 
 `-L 0` turns findPeaks' local filter off entirely, the Poisson test (`-LP`)
 included, while a positive `-L` up to 1e-6 skips the fold test and keeps the
