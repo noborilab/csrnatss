@@ -44,7 +44,7 @@ csrnatss call csRNA_tagdir -i input_tagdir -o out -genome genome.fa -gtf genes.g
     -size 100 -ntagThreshold 3 -pseudoCount 1 -defaultLog2Fold 1 -L 2 -includeSingleExons
 ```
 
-The genome is a FASTA file or `none`, and the annotation an uncompressed GTF. RNA-seq
+The genome is a FASTA file or `none`, and the annotation a GTF, plain or gzipped. RNA-seq
 (`-rna`, a tag directory of read 5' ends on the RNA strand) adds the RNA-seq filter and
 the stable/unstable calls. HOMER's preconfigured genomes (such as `tair10`) and
 `-metagene` with `-gtf` are not supported. Run `csrnatss call -h` for all options.
@@ -106,7 +106,7 @@ compressed bytes from run to run.
 
 With `-cpu <n>` (in every command), csrnatss works on up to n chromosomes at a time
 using threads. The output does not depend on n, and memory grows with the number of
-chromosomes held at once (see [NOTES.md](NOTES.md#threads)).
+chromosomes held at once (see [NOTES.md](NOTES.md#other-behaviour)).
 
 ## Credits
 

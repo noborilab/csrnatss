@@ -1,3 +1,10 @@
+CHANGES IN VERSION 0.8.2 (2026-12-01)
+-------------------------------------
+
+* `call` reads gzipped GTF files (new default-mode fix `gtfgz`), with the
+  same results as the uncompressed file. -homerCompat still refuses them,
+  since HOMER finds no features in one.
+
 CHANGES IN VERSION 0.8.1 (2026-12-01)
 -------------------------------------
 
