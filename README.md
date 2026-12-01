@@ -49,6 +49,14 @@ The genome is a FASTA file or `none`, and the annotation an uncompressed GTF. RN
 the stable/unstable calls. HOMER's preconfigured genomes (such as `tair10`) and
 `-metagene` with `-gtf` are not supported. Run `csrnatss call -h` for all options.
 
+Outside `-homerCompat`, `call` can also relax the clustering where read features
+support it. `-sensitive` reports clusters found with `-L 0 -minDist 50`, keeping
+those that overlap a valid cluster from the normal settings and requiring the rest
+to have a YR initiator and reads longer than small RNAs; `-exploratory` also lowers
+`-ntagThreshold` to 1, and `-filterSpikes` removes piles of reads on one base
+without an initiator. See [NOTES.md](NOTES.md#tiered-calling-and-read-filters) for
+the options and how they were chosen.
+
 ## csrnatss findpeaks
 
 The clustering step `findcsRNATSS.pl` delegates to HOMER's `findPeaks -style tss`, with

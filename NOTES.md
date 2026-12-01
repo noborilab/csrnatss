@@ -76,6 +76,11 @@ Arabidopsis csRNA/input pairs (TAIR10, Araport11) and six shoot pairs (TAIR12),
   `stats.txt`, which reports the learned threshold all the same. Effect: none
   unless the options are given; on hen2 shoot 1, `-noFilterRNA` makes 384 more
   clusters valid (42,650 to 43,034).
+- **`dups`**: centring can move two of findPeaks' clusters onto the same
+  coordinates, and HOMER reports both (the same cluster ID twice in `tss.txt`,
+  counted twice among the valid clusters). By default only the one with the
+  higher findPeaks score is kept. Effect: none at `-minDist 200` on col0 shoot 1,
+  0.2% of rows at `-minDist 100` and 6 to 14% at `-minDist 50`.
 
 With `-rna` (the same six shoot pairs with total RNA-seq from the same tissue,
 genotype and replicate), the earlier fixes reach the RNA-seq filter only through
@@ -110,6 +115,72 @@ fix a bug:
 - With `-rna`, the RNA-seq CDF scan counts an exon ratio equal to a TSS ratio
   as above it while the input scan does not, and windows of different sizes
   are compared (csRNA in 150 bp against RNA-seq in the 141 bp `-rnaRegion`).
+
+## Tiered calling and read filters
+
+These options exist only in the default mode, and none of them is on unless
+given. They come from a sensitivity study on the six TAIR12 shoot libraries,
+which asked how far the clustering can be relaxed and what read features of a
+cluster tell genuine initiation from noise.
+
+With any of `-relaxL`, `-relaxLP`, `-relaxNtagThreshold` or `-relaxMinDist`,
+`call` clusters the reads twice: with the core settings (`-L`, `-LP`,
+`-ntagThreshold`, `-minDist` and the rest as given) and with the core settings
+plus the relaxed ones. The relaxed clusters are the ones reported and quantified.
+A relaxed cluster that overlaps, on its strand, a core cluster passing the input
+(and RNA-seq) filter is in the core tier, and the others are in the relaxed tier;
+`tss.txt` and `alltss.txt` gain a `Tier` column and `stats.txt` the counts. The
+learned thresholds do not depend on the clusters, so the core clusters are judged
+with the same ones. Because every reported cluster comes from the relaxed run, a
+core promoter gets the relaxed boundaries, and with a small `-relaxMinDist` it may
+be reported as several clusters, all in the core tier (col0 shoot 1 with
+`-sensitive`: 32,724 valid core clusters, 36,057 reported clusters in the core
+tier). Cluster counts and boundaries therefore differ from a run with the core
+settings alone.
+
+The read filters use the features of `shape.txt` (computed even with `-noShape`)
+and add to a cluster's status, like `-overInput`, the name of each one it fails:
+
+- `-minYRFrac <x>` (`-YRFrac`): YRFrac must be above x. Needs a genome.
+- `-minMedianLength <x>` (`-readLength`): the median read length must be above
+  x, which removes small RNAs.
+- `-filterSpikes` (`-spike`): removes clusters with at least 10 reads, 90% of
+  them at one position and YRFrac below 0.5. Needs a genome.
+
+The first two apply to the relaxed tier in tiered calling and to every cluster
+otherwise; `-filterSpikes` always applies to every cluster. A feature that is NA
+(no genome for the initiator, no read lengths in the tag directory) passes.
+
+`-sensitive` stands for `-relaxL 0 -relaxMinDist 50 -minYRFrac 0.5
+-minMedianLength 24` and `-exploratory` adds `-relaxNtagThreshold 1`; options
+given explicitly take precedence. On the shoot libraries, with core settings
+`-size 100 -ntagThreshold 3 -L 2` and the input threshold learned with `-gtf`,
+`-sensitive` added about 36% more reproducible TSS loci (beyond chance) and 8,300
+new loci per library more than 500 bp from a core call, 68% of them reproduced in
+the other replicate, with 4.7% of the new loci in exon interiors against 3.3% of
+core loci. `-exploratory` nearly doubled the reproducible loci, but only about
+60% of its new loci reproduced, so it suits decay mutants and cross-replicate
+consensus sets better than reference sets. The study's reasons for each filter:
+
+- YRFrac separated likely true from exon-interior calls among the added clusters
+  with a depth-matched AUC of 0.83, and the cutoff learned on each library fell
+  between 0.55 and 0.65. Applied to every cluster it discards 44 to 63% of core
+  loci, because core exon-interior calls carry real initiators too, which is why
+  it applies to the relaxed tier only.
+- The read-length floor removes the 21 to 24 nt small RNAs that make up most
+  input-like calls: with YRFrac it removed 78% (`-sensitive`) or 57%
+  (`-exploratory`) of the input-like loci YRFrac leaves, for 0.1 to 0.4% of added
+  annotated-TSS loci. Learned models on length, complexity and entropy removed
+  more input-like calls but cost 4 to 7% of good ones.
+- Concentration at one or two bases alone is not a filter: such clusters sat on
+  a YR initiator 98% of the time and looked like sharp initiation, but the few
+  without one (about 11 per library) were 3% at annotated TSSs and 2%
+  RNA-supported.
+
+`-L 0` turns findPeaks' local filter off entirely, the Poisson test (`-LP`)
+included, while a positive `-L` up to 1e-6 skips the fold test and keeps the
+Poisson test, as in HOMER. `-LP` and `-localSize` are findPeaks' options, which
+findcsRNATSS.pl does not pass on.
 
 ## Exactness
 
