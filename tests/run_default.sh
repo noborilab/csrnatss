@@ -387,6 +387,15 @@ awk 'BEGIN{srand(5)} {print rand() "\t" $0}' "$DATA/annotation.gtf" | sort -k1,1
 run_syn "$OUT/shuf" "$OUT/shuffled/condA_csrna1" "$OUT/shuffled/condA_input1" "$OUT/shuffled/annotation.gtf"
 check "shuffled tag files and GTF give the same output" same "$OUT/det1" "$OUT/shuf"
 
+# A gzipped GTF gives the same output; -homerCompat refuses it, as HOMER finds no features.
+mkdir -p "$OUT/gtfgz"
+gzip -c "$DATA/annotation.gtf" > "$OUT/gtfgz/annotation.gtf.gz"
+run_syn "$OUT/gtfgz/run" "$SYN/condA_csrna1" "$SYN/condA_input1" "$OUT/gtfgz/annotation.gtf.gz"
+check "a gzipped GTF gives the same output" same "$OUT/det1" "$OUT/gtfgz/run"
+check "with -homerCompat a gzipped GTF is refused" bash -c "'$CSRNATSS' call '$SYN/condA_csrna1' \
+  -i '$SYN/condA_input1' -o '$OUT/gtfgz/compat' -gtf '$OUT/gtfgz/annotation.gtf.gz' -homerCompat 2>&1 |
+  grep -q 'gzip-compressed'"
+
 # Read lengths beyond 127 in an unsorted file: HOMER's sort compares them as
 # char, so its merged tags depend on the record order.
 mkdir -p "$OUT/edge0"

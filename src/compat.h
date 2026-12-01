@@ -56,6 +56,9 @@ enum {
   // Clusters that centring moves onto the same coordinates are reported
   // once (HOMER keeps every copy, about 10% of rows at -minDist 50).
   FIX_DUPS = 1u << 10,
+  // A gzipped GTF is read; HOMER's parseGTF.pl opens it as text and finds no
+  // features (with -homerCompat csrnatss refuses it instead).
+  FIX_GTFGZ = 1u << 11,
   FIX_ALL = ~0u
 };
 

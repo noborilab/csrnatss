@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <zlib.h>
 #include "annot.h"
 #include "compat.h"
 #include "homerutil.h"
@@ -366,6 +367,27 @@ static void build_gene_table(gtfdata_t *g) {
   }
 }
 
+// getline() for a gzFile (zlib reads plain files as they are).
+static long gz_getline(char **line, size_t *cap, gzFile gz) {
+  size_t len = 0;
+  if (*cap < 256) {
+    *cap = 256;
+    *line = xrealloc(*line, *cap);
+  }
+  for (;;) {
+    if (gzgets(gz, *line + len, (int)(*cap - len)) == NULL) break;
+    len += strlen(*line + len);
+    if (len > 0 && (*line)[len - 1] == '\n') break;
+    if (len + 1 < *cap) break;   // end of file without a newline
+    *cap *= 2;
+    *line = xrealloc(*line, *cap);
+  }
+  int err;
+  gzerror(gz, &err);
+  if (err != Z_OK && err != Z_STREAM_END) quit("Error reading the GTF file");
+  return len > 0 ? (long)len : -1;
+}
+
 // parseGTF.pl with the defaults findcsRNATSS.pl and annotatePeaks.pl use
 static void parse_gtf(const char *path, gtfdata_t *out) {
   memset(out, 0, sizeof(*out));
@@ -375,11 +397,14 @@ static void parse_gtf(const char *path, gtfdata_t *out) {
   FILE *fp = fopen(path, "r");
   if (fp == NULL) quit("Could not open \"%s\"", path);
   unsigned char magic[2] = {0, 0};
-  if (fread(magic, 1, 2, fp) == 2 && magic[0] == 0x1f && magic[1] == 0x8b) {
+  if (fread(magic, 1, 2, fp) == 2 && magic[0] == 0x1f && magic[1] == 0x8b &&
+      !fixed(FIX_GTFGZ)) {
     quit("%s is gzip-compressed; HOMER's parseGTF.pl reads it with a plain "
         "open() and finds no features, so decompress it first", path);
   }
-  rewind(fp);
+  fclose(fp);
+  gzFile gz = gzopen(path, "rb");
+  if (gz == NULL) quit("Could not open \"%s\"", path);
   gtfline_t *gl = NULL;
   long ngl = 0, capgl = 0;
   char *attbuf = NULL, *attbuf2 = NULL;
@@ -390,7 +415,7 @@ static void parse_gtf(const char *path, gtfdata_t *out) {
   char *f[64];
   char *att[256];
   char *pair[16];
-  while ((got = getline(&line, &cap, fp)) != -1) {
+  while ((got = gz_getline(&line, &cap, gz)) != -1) {
     if (got > 0 && line[got - 1] == '\n') line[--got] = '\0';
     char *w = line;
     for (char *r = line; *r; r++) if (*r != '\r') *w++ = *r;
@@ -485,7 +510,7 @@ static void parse_gtf(const char *path, gtfdata_t *out) {
   free(line);
   free(attbuf);
   free(attbuf2);
-  fclose(fp);
+  gzclose(gz);
   debug_mark("gtf read");
   build_gene_table(out);
   debug_mark("gene table");

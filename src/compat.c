@@ -47,6 +47,7 @@ static const struct {
   {"header", FIX_HEADER},
   {"rnaopts", FIX_RNAOPTS},
   {"dups", FIX_DUPS},
+  {"gtfgz", FIX_GTFGZ},
 };
 
 void compat_set(int homer_compat) {
