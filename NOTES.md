@@ -168,9 +168,11 @@ consensus sets better than reference sets. The study's reasons for each filter:
 
 - YRFrac separated likely true from exon-interior calls among the added clusters
   with a depth-matched AUC of 0.83, and the cutoff learned on each library fell
-  between 0.55 and 0.65. Applied to every cluster it discards 44 to 63% of core
-  loci, because core exon-interior calls carry real initiators too, which is why
-  it applies to the relaxed tier only.
+  between 0.55 and 0.65. On the core tier it would remove 5 to 8% of calls that
+  look as genuine as the rest (about 61% at annotated TSSs, 75 to 89% reproduced
+  in the other replicate, with more reads than the calls kept), so a low YRFrac
+  marks noise only among the added clusters, which is why it applies to the
+  relaxed tier only.
 - The read-length floor removes the 21 to 24 nt small RNAs that make up most
   input-like calls: with YRFrac it removed 78% (`-sensitive`) or 57%
   (`-exploratory`) of the input-like loci YRFrac leaves, for 0.1 to 0.4% of added
