@@ -108,14 +108,14 @@ With `-cpu <n>` (in every command), csrnatss works on up to n chromosomes at a t
 using threads. The output does not depend on n, and memory grows with the number of
 chromosomes held at once (see [NOTES.md](NOTES.md#other-behaviour)).
 
+## AI disclosure
+
+AI coding assistants were used in the making of this tool, including its code, tests and
+documentation.
+
 ## Credits
 
 The algorithms are Christopher Benner's, from HOMER (Heinz S, Benner C, et al. *Mol
 Cell* 2010; 38(4):576-589). csRNA-seq TSS calling is described in Duttke SH, Chang MW,
 Heinz S, Benner C. *Genome Res* 2019; 29(11):1836-1846. Like HOMER, csrnatss is
 licensed under the GNU GPL version 3 or later.
-
-## AI disclosure
-
-AI coding assistants were used in the making of this tool, including its code, tests and
-documentation.
