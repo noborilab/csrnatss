@@ -114,3 +114,8 @@ The algorithms are Christopher Benner's, from HOMER (Heinz S, Benner C, et al. *
 Cell* 2010; 38(4):576-589). csRNA-seq TSS calling is described in Duttke SH, Chang MW,
 Heinz S, Benner C. *Genome Res* 2019; 29(11):1836-1846. Like HOMER, csrnatss is
 licensed under the GNU GPL version 3 or later.
+
+## AI disclosure
+
+AI coding assistants were used in the making of this tool, including its code, tests and
+documentation.
