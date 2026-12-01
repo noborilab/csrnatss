@@ -1,3 +1,22 @@
+CHANGES IN VERSION 0.8.1 (2026-12-01)
+-------------------------------------
+
+* -sensitive no longer changes the core calls. findcsRNATSS.pl leaves exons
+  antisense of a cluster out of the false-positive set it learns the input
+  and RNA-seq thresholds from, so the sensitive clusters moved those
+  thresholds (on hen2 shoot 1 from -0.483 to -0.503, or to -0.608 with
+  -sensitiveNtagThreshold 1); they are now learned with the core clusters
+  alone, and the sensitive tier faces the same thresholds.
+
+* With -tierOverlap sensitive, a cluster both tiers found is reported as
+  sensitive and judged by the sensitive filters.
+
+* The default mode refuses -LP, -localSize and -sensitiveLP where the local
+  filter is off (-L 0), a -minDist or -sensitiveMinDist below 1, and filter
+  values that are not numbers, all of which used to be accepted with no or
+  an unexpected effect. stats.txt says that each read filter's count is of
+  the clusters it removed first.
+
 CHANGES IN VERSION 0.8.0 (2026-12-01)
 -------------------------------------
 

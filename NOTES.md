@@ -135,15 +135,24 @@ options (`-size`, `-L`, `-minDist` and so on) work the same in both modes.
 say otherwise (each defaults to the core setting). The core clusters and the
 sensitive clusters are both quantified and reported, with a `Tier` column
 (`core` or `sensitive`) in `tss.txt` and `alltss.txt`; a sensitive cluster with
-the same coordinates as a core one is left out, since it is the same cluster
+the same coordinates as a core one is reported once, since it is the same cluster
 (with the same `-minDist`, `-L` only removes clusters, so every core cluster is
-also a sensitive one). Each tier has its own read filters, and where a valid core
+also a sensitive one), as core, or with `-tierOverlap sensitive` as sensitive
+and judged by the sensitive filters. Each tier has its own read filters, and where a valid core
 cluster and a valid sensitive cluster overlap on the same strand,
 `-tierOverlap` keeps the core one (`core`, the default, so that the sensitive
 tier only adds loci), the sensitive one (`sensitive`) or both (`both`). A
-dropped cluster's status is `overlapsCore` or `overlapsSensitive`. The input
-and RNA-seq thresholds are learned from annotation, not from the clusters, so
-both tiers share them.
+dropped cluster's status is `overlapsCore` or `overlapsSensitive`.
+
+The input and RNA-seq thresholds are learned from annotated TSSs and exons, but
+findcsRNATSS.pl leaves out of the false-positive set the exons that lie
+antisense of a cluster, so more clusters can move them (on hen2 shoot 1,
+-0.483 at `-L 2`, -0.503 at `-L 0 -minDist 50` and -0.608 with
+`-ntagThreshold 1` as well). With `-sensitive` they are learned with the core
+clusters alone, so the core calls are exactly those of a run without the tier
+and the sensitive clusters face the same thresholds. In `stats.txt` each read
+filter's count is of the clusters it removed first, a cluster failing several
+counting under the first.
 
 The read filters use the features of `shape.txt` (computed even with
 `-noShape`) and add to a cluster's status, like `-overInput`, the name of each
@@ -195,7 +204,10 @@ filters and their defaults:
 `-L 0` turns findPeaks' local filter off entirely, the Poisson test (`-LP`)
 included, while a positive `-L` up to 1e-6 skips the fold test and keeps the
 Poisson test, as in HOMER. `-LP` and `-localSize` are findPeaks' options, which
-findcsRNATSS.pl does not pass on.
+findcsRNATSS.pl does not pass on; the default mode refuses them (and
+`-sensitiveLP`) where the local filter is off, so they cannot appear to have
+been used. It also refuses a `-minDist` below 1, which findPeaks would replace
+with twice `-size`, and filter values that are not numbers.
 
 ## Exactness
 
