@@ -716,6 +716,30 @@ void tss_cluster_init(tss_result_t *res, tss_params_t *par, const tagdir_t *td) 
       par->peak_size, par->min_dist);
 }
 
+// Of clusters with the same coordinates, keeps the one with the most tags
+// (then the lowest peak number).
+static int cmp_dup(const void *a, const void *b) {
+  const tss_peak_t *pa = *(tss_peak_t *const *)a;
+  const tss_peak_t *pb = *(tss_peak_t *const *)b;
+  if (pa->strand != pb->strand) return pa->strand < pb->strand ? -1 : 1;
+  if (pa->start != pb->start) return pa->start < pb->start ? -1 : 1;
+  if (pa->end != pb->end) return pa->end < pb->end ? -1 : 1;
+  if (pa->v != pb->v) return pa->v > pb->v ? -1 : 1;
+  return pa->pid < pb->pid ? -1 : pa->pid > pb->pid;
+}
+
+static int drop_duplicates(tss_peak_t **arr, int n) {
+  if (n < 2) return n;
+  qsort(arr, n, sizeof(tss_peak_t *), cmp_dup);
+  int m = 1;
+  for (int i = 1; i < n; i++) {
+    const tss_peak_t *p = arr[m - 1], *q = arr[i];
+    if (q->strand == p->strand && q->start == p->start && q->end == p->end) continue;
+    arr[m++] = arr[i];
+  }
+  return m;
+}
+
 void tss_cluster_chr(tss_result_t *res, const tss_params_t *par,
     const tagdir_t *td, int chr, const chrtags_t *ct) {
   const char *chrname = td->chr[chr];
@@ -836,6 +860,8 @@ void tss_cluster_chr(tss_result_t *res, const tss_params_t *par,
     if (p->start > max_p) p->start = max_p;
     if (p->end > max_p) p->end = max_p;
   }
+
+  if (fixed(FIX_DUPS)) n = drop_duplicates(arr, n);
 
   if (res->npeaks + n > res->cap) {
     while (res->npeaks + n > res->cap) res->cap = res->cap ? res->cap * 2 : 4096;

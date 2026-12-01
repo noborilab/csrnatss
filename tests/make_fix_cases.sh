@@ -131,3 +131,22 @@ cat > "$out/genes/genes.gtf" <<'GTF'
 c1	t	exon	7000	7500	.	+	.	gene_id "G5"; transcript_id "G5.1"; gene_biotype "protein_coding";
 c1	t	CDS	7100	7400	.	+	0	gene_id "G5"; transcript_id "G5.1-Protein";
 GTF
+
+# dups: four piles that HOMER centres into two clusters at 1053-1153 with
+# -size 100 -minDist 50 -L 0 (findPeaks scores 190 and 160).
+mkdir -p "$out/dups"
+printf '1025 + 5\n1088 + 3\n1103 + 8\n1164 + 8\n' | mktd "$out/dups/cs" 1000000
+
+# filters: 20 reads on one base without an initiator at 3000 (a spike), the
+# same on a YR initiator at 7000, 22-nt reads on YR initiators at
+# 11000-11004, and 30-nt reads spread over 15000-15004 without one. The
+# genome is all A but for the initiators.
+mkdir -p "$out/filters"
+printf '3000 + 20\n7000 + 20\n11000 + 7 22\n11002 + 7 22\n11004 + 6 22\n15000 + 5\n15001 + 5\n15002 + 5\n15003 + 5\n15004 + 5\n' |
+  mktd "$out/filters/cs" 1000000
+printf '3000 + 1\n7000 + 1\n11000 + 1\n15000 + 1\n' | mktd "$out/filters/in" 1000000
+awk 'BEGIN{
+  b[6999] = "C"; b[10999] = "C"; b[11001] = "C"; b[11003] = "C"
+  print ">c1"; s = ""
+  for (i = 1; i <= 20000; i++) { s = s (i in b ? b[i] : "A"); if (i % 60 == 0) { print s; s = "" } }
+  if (s != "") print s }' > "$out/filters/genome.fa"

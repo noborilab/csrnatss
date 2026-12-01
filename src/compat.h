@@ -53,6 +53,9 @@ enum {
   // -noFilterRNA and -rnaseqStrand do what their help text says; HOMER
   // resets the first and never reads the second.
   FIX_RNAOPTS = 1u << 9,
+  // Clusters that centring moves onto the same coordinates are reported
+  // once (HOMER keeps every copy, about 10% of rows at -minDist 50).
+  FIX_DUPS = 1u << 10,
   FIX_ALL = ~0u
 };
 

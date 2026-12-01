@@ -240,6 +240,77 @@ check "call: -homerCompat writes shape.txt only with -shape" \
   bash -c "[ ! -f '$SH/compat/out.shape.txt' ] && [ -f '$SH/compat.shape/out.shape.txt' ]"
 
 echo
+echo "Duplicate clusters, read filters and tiered calling:"
+"$CSRNATSS" findpeaks "$F/dups/cs" -size 100 -tagThreshold 3 -L 0 -minDist 50 -homerCompat 2> /dev/null |
+  grep -v '^#' > "$F/dups/compat.txt"
+"$CSRNATSS" findpeaks "$F/dups/cs" -size 100 -tagThreshold 3 -L 0 -minDist 50 2> /dev/null |
+  grep -v '^#' > "$F/dups/default.txt"
+check "dups: HOMER reports two clusters at 1053-1153" \
+  test "$(grep -c $'\tc1\t1053\t1153\t+' "$F/dups/compat.txt")" = 2
+check "dups: by default only the one with the higher score" \
+  bash -c "[ \$(grep -c \$'\tc1\t1053\t1153\t+\t190.0' '$F/dups/default.txt') = 1 ] &&
+    [ \$(grep -c \$'\tc1\t1053\t1153\t+' '$F/dups/default.txt') = 1 ]"
+FI="$F/filters"
+call_case filters spikes -genome "$FI/genome.fa" -L 0 -filterSpikes
+call_case filters yr -genome "$FI/genome.fa" -L 0 -minYRFrac 0.5
+call_case filters len -genome "$FI/genome.fa" -L 0 -minMedianLength 24
+call_case filters compat -genome "$FI/genome.fa" -L 0 -minYRFrac 0.5
+call_case filters nogenome -genome none -L 0 -minYRFrac 0.5
+statuses() {  # statuses <dir>: TSS status of the clusters at 3000, 7000, 11000 and 15000
+  local p
+  for p in 3000 7000 11000 15000; do printf '%s ' "$(col "$1/out.alltss.txt" $p 26)"; done
+}
+check "filters: -filterSpikes removes only the pile without an initiator" \
+  test "$(statuses "$FI/spikes")" = "FP-spike valid valid valid "
+check "filters: -minYRFrac removes the clusters without an initiator" \
+  test "$(statuses "$FI/yr")" = "FP-YRFrac valid valid FP-YRFrac "
+check "filters: -minMedianLength removes the 22-nt cluster" \
+  test "$(statuses "$FI/len")" = "valid valid FP-readLength valid "
+check "filters: refused with -homerCompat" grep -q "not available with -homerCompat" "$FI/compat/err.txt"
+check "filters: -minYRFrac needs a genome" grep -q "needs the genome sequence" "$FI/nogenome/err.txt"
+
+# Tiered calling gives what a core run and a relaxed run give together.
+TI="$OUT/tiered"
+mkdir -p "$TI"
+PT="-genome $DATA/genome.fa -gtf $DATA/annotation.gtf -size 100 -ntagThreshold 3 -pseudoCount 1 -defaultLog2Fold 1 -L 2 -includeSingleExons"
+tcall() {  # tcall <prefix> [args]
+  local o=$1; shift
+  # shellcheck disable=SC2086
+  (cd "$TI" && "$CSRNATSS" call "$DATA/tagdir/condA_csrna1" -i "$DATA/tagdir/condA_input1" -o "$o" $PT "$@" \
+    > /dev/null 2>&1)
+}
+tcall core
+tcall relax -L 0 -minDist 50 -ntagThreshold 1
+tcall tier -relaxL 0 -relaxMinDist 50 -relaxNtagThreshold 1 -minYRFrac 0.5 -minMedianLength 24 -filterSpikes
+tcall sens -exploratory -filterSpikes
+check "tiered: the clusters and their columns are those of the relaxed run" \
+  cmp -s <(cut -f1-25,27-32 "$TI/relax.alltss.txt") <(cut -f1-25,27-32 "$TI/tier.alltss.txt")
+check "tiered: -exploratory is the same as its options" \
+  cmp -s "$TI/tier.alltss.txt" "$TI/sens.alltss.txt"
+awk -F'\t' '
+  FILENAME ~ /core.alltss/ { if (FNR > 1 && $26 == "valid") { n++; c[n] = $2; s[n] = $3; e[n] = $4; d[n] = $5 }; next }
+  FILENAME ~ /relax.shape/ {
+    if (/^#/) next
+    if ($1 == "tssClusterID") { for (i = 1; i <= NF; i++) h[$i] = i; next }
+    yr[$1] = $h["YRFrac"]; len[$1] = $h["medianLength"]; rd[$1] = $h["reads"]; top[$1] = $h["topPositionFrac"]; next
+  }
+  FNR == 1 { next }
+  {
+    inb = 0
+    for (k = 1; k <= n; k++) if (c[k] == $2 && d[k] == $5 && s[k] <= $4 && e[k] >= $3) inb = 1
+    y = yr[$1]; l = len[$1]
+    ok = $26 == "valid"
+    if (!inb && ((y != "NA" && y <= 0.5) || (l != "NA" && l <= 24))) ok = 0
+    if (y != "NA" && rd[$1] >= 10 && top[$1] >= 0.9 && y < 0.5) ok = 0
+    print $1 "\t" (ok ? "valid" : "no") "\t" (inb ? "core" : "relaxed")
+  }' "$TI/core.alltss.txt" "$TI/relax.shape.txt" "$TI/relax.alltss.txt" > "$TI/expected.txt"
+awk -F'\t' 'NR > 1 {print $1 "\t" ($26 == "valid" ? "valid" : "no") "\t" $33}' "$TI/tier.alltss.txt" \
+  > "$TI/got.txt"
+check "tiered: status and tier as worked out from the two runs" \
+  bash -c "[ \$(grep -c valid '$TI/got.txt') -gt 0 ] && [ \$(grep -c relaxed '$TI/got.txt') -gt 0 ] &&
+    [ \$(awk '\$2 == \"no\" && \$3 == \"relaxed\"' '$TI/got.txt' | wc -l) -gt 0 ] && cmp -s '$TI/expected.txt' '$TI/got.txt'"
+
+echo
 echo "Determinism and independence of input order:"
 SYN="$DATA/tagdir"
 P0="-size 100 -ntagThreshold 3 -pseudoCount 1.0 -defaultLog2Fold 1 -L 2 -includeSingleExons"
@@ -358,6 +429,13 @@ threads_call multi.noinput "$M/multi_cs" - none -gtf "$M/multi_genes.gtf"
 threads_call multi.rna "$M/multi_cs" "$M/multi_in" "$M/multi_genome.fa" -gtf "$M/multi_genes.gtf" \
   -rna "$M/multi_rna" -shape
 threads_call multi.rnastrand "$M/multi_cs" - none -rna "$M/multi_rna" -rnaseqStrand both
+for c in 1 4; do
+  mkdir -p "$OUT/threads/tier.$c"
+  (cd "$OUT/threads/tier.$c" && "$CSRNATSS" call "$M/multi_cs" -i "$M/multi_in" -o out -genome "$M/multi_genome.fa" \
+    -gtf "$M/multi_genes.gtf" $P0 -exploratory -filterSpikes -cpu $c > /dev/null 2>&1)
+done
+check "call on multi with tiered calling and read filters" bash -c "cd '$OUT/threads' && [ -s tier.1/out.alltss.txt ] &&
+  for f in \$(cd tier.1 && ls out.*); do cmp -s <(grep -v '^cmd = ' tier.1/\$f) <(grep -v '^cmd = ' tier.4/\$f) || exit 1; done"
 awk -F'\t' 'NR > 1 {print $2 "\t" $3 - 1 "\t" $4 "\t" $1 "\t0\t" $5}' \
   "$OUT/threads/multi.default.1/out.alltss.txt" > "$OUT/threads/multi.bed"
 for c in 1 2 4 8; do
